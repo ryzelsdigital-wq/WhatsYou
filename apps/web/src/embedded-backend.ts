@@ -30,20 +30,27 @@ export async function startEmbeddedBackend(): Promise<void> {
     }
   }
 
-  try {
-    const { startApi } = await import('@replymate/api');
-    await startApi(Number(process.env.REPLYMATE_INTERNAL_API_PORT ?? process.env.API_PORT ?? 4000));
-    console.info('[replymate] Embedded API started');
-  } catch (err) {
-    console.error('[replymate] Embedded API failed to start:', err instanceof Error ? err.message : err);
-  }
+  const api = (async () => {
+    try {
+      const { startApi } = await import('@replymate/api');
+      await startApi(Number(process.env.REPLYMATE_INTERNAL_API_PORT ?? process.env.API_PORT ?? 4000));
+      console.info('[replymate] Embedded API started');
+    } catch (err) {
+      console.error('[replymate] Embedded API failed to start:', err instanceof Error ? err.message : err);
+    }
+  })();
 
-  if (process.env.EMBEDDED_WORKER === 'false') return;
-  try {
-    const { startWorker } = await import('@replymate/worker');
-    await startWorker();
-    console.info('[replymate] Embedded worker started');
-  } catch (err) {
-    console.error('[replymate] Embedded worker failed to start:', err instanceof Error ? err.message : err);
-  }
+  // Worker starts independently so a Redis or WhatsApp delay never holds up the API
+  const worker = (async () => {
+    if (process.env.EMBEDDED_WORKER === 'false') return;
+    try {
+      const { startWorker } = await import('@replymate/worker');
+      await startWorker();
+      console.info('[replymate] Embedded worker started');
+    } catch (err) {
+      console.error('[replymate] Embedded worker failed to start:', err instanceof Error ? err.message : err);
+    }
+  })();
+
+  await Promise.all([api, worker]);
 }
