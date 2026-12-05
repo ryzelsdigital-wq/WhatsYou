@@ -43,9 +43,6 @@ const nextConfig = {
         '../worker/dist/**/*',
         '../../packages/core/dist/**/*',
         '../../node_modules/.pnpm/pdf-parse*/node_modules/pdf-parse/lib/**/*',
-        // ljharb helpers load require.mjs dynamically, which tracing misses
-        '../../node_modules/.pnpm/generator-function@*/node_modules/generator-function/**/*',
-        '../../node_modules/.pnpm/async-function@*/node_modules/async-function/**/*',
       ],
     },
     // SSE streams (/api/v1/*/events) must not be cut by the rewrite proxy

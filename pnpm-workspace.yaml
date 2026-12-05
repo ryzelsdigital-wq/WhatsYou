@@ -21,3 +21,9 @@ allowBuilds:
   "msgpackr-extract": true
   "prisma": true
   "protobufjs": true
+
+# Older versions without the "module-sync" require.mjs entry, which Hostinger's
+# deploy copy step drops (the worker then fails to load).
+overrides:
+  is-generator-function: "1.0.10"
+  is-async-function: "2.0.0"
