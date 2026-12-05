@@ -4,13 +4,15 @@
   "private": true,
   "scripts": {
     "dev": "next dev -p 3000",
-    "build": "next build",
+    "build": "next build && node scripts/postbuild-standalone.cjs",
     "start": "next start -p 3000",
     "typecheck": "tsc --noEmit",
     "test": "echo \"No web unit tests in Phase 1-2\""
   },
   "dependencies": {
+    "@replymate/api": "workspace:*",
     "@replymate/shared": "workspace:*",
+    "@replymate/worker": "workspace:*",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "lucide-react": "^0.475.0",

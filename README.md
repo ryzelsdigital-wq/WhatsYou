@@ -70,6 +70,16 @@ Multi-tenant AI-powered WhatsApp customer-service and sales agent for SMBs.
    ```
    Use the provided [docs/nginx-hostinger.conf](docs/nginx-hostinger.conf) Nginx config (SSE buffering disabled for `/api/v1/whatsapp/events` & `/api/v1/inbox/events`, 55MB body limit) with Certbot Let's Encrypt SSL, and never set `DEV_STATIC_OTP` in production `.env`.
 
+## Hostinger Node.js Web Hosting (single app, GitHub auto-deploy)
+
+On Hostinger's managed Node.js hosting only one app runs, so the web app also starts the API and worker:
+
+- `apps/web/src/instrumentation.ts` starts the NestJS API on `127.0.0.1:API_PORT` and the BullMQ worker inside the Next.js server process.
+- `next.config.mjs` proxies `/api/v1/*` to that internal API, so set `NEXT_PUBLIC_API_URL=https://<your-domain>/api/v1`.
+- `pnpm build` runs `scripts/db-deploy.cjs` (Prisma `migrate deploy` + idempotent seed) before building the web app. Set `DIRECT_URL` for migrations if `DATABASE_URL` is a Supabase transaction pooler (port 6543); otherwise the script switches 6543 to the session pooler port 5432. Set `SKIP_DB_DEPLOY=true` to skip it.
+- `DATABASE_URL` (Supabase Postgres with `vector`) and `REDIS_URL` (a hosted Redis such as Upstash, `rediss://...`) must point to services reachable from Hostinger.
+- On a VPS with PM2 (`ecosystem.config.cjs`), set `EMBEDDED_BACKEND=false` for the web app so the API and worker are not started twice.
+
 ## Verification & Tests
 
 ```bash
