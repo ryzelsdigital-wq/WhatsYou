@@ -1,3 +1,13 @@
 packages:
   - "apps/*"
   - "packages/*"
+
+onlyBuiltDependencies:
+  - "@nestjs/core"
+  - "@prisma/client"
+  - "@prisma/engines"
+  - "@whiskeysockets/baileys"
+  - "esbuild"
+  - "msgpackr-extract"
+  - "prisma"
+  - "protobufjs"
