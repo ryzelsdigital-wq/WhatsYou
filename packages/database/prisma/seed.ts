@@ -114,6 +114,15 @@ async function main(): Promise<void> {
     },
   });
 
+  // The env-configured account is the only platform Super Admin: remove any
+  // previous one (e.g. after SEED_SUPER_ADMIN_EMAIL is changed).
+  const removed = await prisma.user.deleteMany({
+    where: { role: UserRole.SUPER_ADMIN, tenantId: null, email: { not: email } },
+  });
+  if (removed.count > 0) {
+    console.info(`Removed ${removed.count} previous Super Admin account(s).`);
+  }
+
   console.info(`Seeded ${DEFAULT_PLANS.length} plans and Super Admin (${email}).`);
 }
 
