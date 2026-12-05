@@ -1,0 +1,76 @@
+import { z } from 'zod';
+
+export const leadExtractionJobSchema = z.object({
+  tenantId: z.string().min(1),
+  conversationId: z.string().min(1),
+  leadId: z.string().min(1),
+});
+export type LeadExtractionJobPayload = z.infer<typeof leadExtractionJobSchema>;
+
+export const inboxQuerySchema = z.object({
+  mode: z.enum(['AI', 'HUMAN']).optional(),
+  search: z.string().trim().max(120).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+});
+export type InboxQueryInput = z.infer<typeof inboxQuerySchema>;
+
+export const sendInboxReplySchema = z.object({
+  text: z.string().trim().min(1, 'Reply message cannot be empty.').max(4096),
+});
+export type SendInboxReplyInput = z.infer<typeof sendInboxReplySchema>;
+
+export const handoffToggleSchema = z.object({
+  reason: z.string().trim().max(300).optional(),
+});
+export type HandoffToggleInput = z.infer<typeof handoffToggleSchema>;
+
+export const inboxRealtimeEventSchema = z.object({
+  type: z.enum(['message', 'handoff', 'resume_ai', 'delivery']),
+  tenantId: z.string().min(1),
+  conversationId: z.string().min(1),
+  timestamp: z.string().datetime(),
+});
+export type InboxRealtimeEvent = z.infer<typeof inboxRealtimeEventSchema>;
+
+export interface ConversationSummaryDto {
+  id: string;
+  leadId: string;
+  remoteJid: string;
+  phoneNumber: string;
+  customerName: string | null;
+  leadStatus: 'NEW' | 'INTERESTED' | 'FOLLOW_UP' | 'CONVERTED' | 'LOST';
+  leadScore: 'HOT' | 'WARM' | 'COLD';
+  mode: 'AI' | 'HUMAN';
+  handoffReason: string | null;
+  handedOffAt: string | null;
+  unreadCount: number;
+  lastMessageAt: string | null;
+  lastMessagePreview: string | null;
+}
+
+export interface MessageItemDto {
+  id: string;
+  conversationId: string;
+  direction: 'INBOUND' | 'OUTBOUND';
+  senderType: 'CUSTOMER' | 'AI' | 'HUMAN_AGENT' | 'SYSTEM';
+  senderUserName: string | null;
+  messageType: 'TEXT' | 'IMAGE' | 'DOCUMENT' | 'AUDIO' | 'VIDEO' | 'OTHER';
+  content: string;
+  transcript: string | null;
+  status: 'QUEUED' | 'SENT' | 'DELIVERED' | 'READ' | 'FAILED';
+  errorMessage: string | null;
+  aiModelUsed: string | null;
+  confidenceScore: number | null;
+  sentAt: string | null;
+  createdAt: string;
+}
+
+export interface ConversationDetailDto {
+  conversation: ConversationSummaryDto & {
+    leadInterest: string | null;
+    leadCity: string | null;
+    leadSummary: string | null;
+    assignedAgentName: string | null;
+  };
+  messages: MessageItemDto[];
+}

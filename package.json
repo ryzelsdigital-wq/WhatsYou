@@ -1,0 +1,39 @@
+{
+  "name": "replymate",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@10.0.0",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm -r --parallel --stream dev",
+    "dev:api": "pnpm --filter @replymate/api dev",
+    "dev:worker": "pnpm --filter @replymate/worker dev",
+    "dev:web": "pnpm --filter @replymate/web dev",
+    "build": "pnpm --filter @replymate/shared build && pnpm --filter @replymate/database build && pnpm --filter @replymate/core build && pnpm --filter @replymate/api build && pnpm --filter @replymate/worker build && pnpm --filter @replymate/web build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "db:generate": "pnpm --filter @replymate/database db:generate",
+    "db:migrate": "pnpm --filter @replymate/database db:migrate",
+    "db:migrate:deploy": "pnpm --filter @replymate/database db:migrate:deploy",
+    "db:seed": "pnpm --filter @replymate/database db:seed"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.4",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.7"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "@nestjs/core",
+      "@prisma/client",
+      "@prisma/engines",
+      "@whiskeysockets/baileys",
+      "esbuild",
+      "msgpackr-extract",
+      "prisma",
+      "protobufjs"
+    ]
+  }
+}

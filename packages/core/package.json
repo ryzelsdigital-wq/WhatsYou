@@ -1,0 +1,26 @@
+{
+  "name": "@replymate/core",
+  "version": "0.1.0",
+  "private": true,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node -e \"const fs=require('fs'),p=require('path');fs.mkdirSync(p.join('dist','prompts','templates'),{recursive:true});for(const f of fs.readdirSync(p.join('src','prompts','templates')))fs.copyFileSync(p.join('src','prompts','templates',f),p.join('dist','prompts','templates',f));\"",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.758.0",
+    "@aws-sdk/s3-request-presigner": "^3.758.0",
+    "@replymate/database": "workspace:*",
+    "@replymate/shared": "workspace:*",
+    "nodemailer": "^6.10.0",
+    "pino": "^9.6.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/nodemailer": "^6.4.17",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.7"
+  }
+}
