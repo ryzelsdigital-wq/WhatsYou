@@ -1,7 +1,8 @@
 /**
  * Starts the ReplyMate NestJS API and background worker inside the Next.js server
- * process. Hostinger's Node.js hosting runs a single app, so the API listens on
- * 127.0.0.1:API_PORT and Next.js proxies /api/v1/* to it (see next.config.mjs).
+ * process. Hostinger's Node.js hosting runs a single app on one socket, so the API
+ * does not listen on a port: /api/v1/* requests are handed to it in-process by
+ * scripts/http-bridge.cjs.
  *
  * Set EMBEDDED_BACKEND=false to disable this (e.g. when the API and worker run
  * as separate PM2 processes on a VPS).
@@ -19,7 +20,7 @@ export async function startEmbeddedBackend(): Promise<void> {
   const api = (async () => {
     try {
       const { startApi } = await import('@replymate/api');
-      await startApi(Number(process.env.REPLYMATE_INTERNAL_API_PORT ?? process.env.API_PORT ?? 4000));
+      await startApi();
       console.info('[replymate] Embedded API started');
     } catch (err) {
       console.error('[replymate] Embedded API failed to start:', err instanceof Error ? err.message : err);

@@ -4,15 +4,11 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const monorepoRoot = path.join(__dirname, '../..');
 
-// The embedded NestJS API listens on loopback; Next.js proxies /api/v1/* to it.
-const apiPort = process.env.API_PORT || '4000';
-const embedded = process.env.EMBEDDED_BACKEND !== 'false';
+// /api/v1/* is served in-process by the embedded NestJS API (scripts/http-bridge.cjs).
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   output: 'standalone',
-  // Baked in at build time so the API listens on the same port the proxy targets
-  env: { REPLYMATE_INTERNAL_API_PORT: apiPort },
   transpilePackages: ['@replymate/shared'],
   experimental: {
     instrumentationHook: true,
@@ -45,8 +41,6 @@ const nextConfig = {
         '../../node_modules/.pnpm/pdf-parse*/node_modules/pdf-parse/lib/**/*',
       ],
     },
-    // SSE streams (/api/v1/*/events) must not be cut by the rewrite proxy
-    proxyTimeout: 60 * 60 * 1000,
   },
   webpack(config, { isServer, nextRuntime }) {
     if (isServer && nextRuntime === 'nodejs') {
@@ -60,17 +54,6 @@ const nextConfig = {
       ];
     }
     return config;
-  },
-  async rewrites() {
-    if (!embedded) return [];
-    return {
-      beforeFiles: [
-        {
-          source: '/api/v1/:path*',
-          destination: `http://127.0.0.1:${apiPort}/api/v1/:path*`,
-        },
-      ],
-    };
   },
 };
 

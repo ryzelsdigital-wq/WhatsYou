@@ -1,5 +1,3 @@
-import { createServer, Server as NetServer } from 'node:net';
-import type { Server } from 'node:http';
 import path from 'node:path';
 import dotenv from 'dotenv';
 import 'reflect-metadata';
@@ -40,23 +38,16 @@ export async function startApi(port?: number): Promise<void> {
   });
 
   const listenPort = port ?? env.API_PORT;
-  // Bind to loopback when embedded so the API is only reachable through the web proxy
   if (process.env.EMBEDDED_BACKEND === 'true') {
-    // Hosts like Hostinger (LiteSpeed) intercept http.Server.listen() and ignore a
-    // second call, so accept loopback TCP connections with a plain net.Server and
-    // hand each socket to Nest's HTTP server.
+    // Embedded in the web app: no listening port. The web server's HTTP bridge
+    // (apps/web/scripts/http-bridge.cjs) hands /api/v1/* requests to this handler.
     await app.init();
-    const httpServer = app.getHttpServer() as Server;
-    const tcp = createServer((socket) => httpServer.emit('connection', socket));
-    await new Promise<void>((resolve, reject) => {
-      tcp.once('error', reject);
-      (NetServer.prototype.listen as (...args: unknown[]) => NetServer).call(tcp, listenPort, '127.0.0.1', () =>
-        resolve(),
-      );
-    });
+    (globalThis as { __replymateApiHandler?: unknown }).__replymateApiHandler = app
+      .getHttpAdapter()
+      .getInstance();
   } else {
     await app.listen(listenPort);
   }
-  logger.info({ port: listenPort }, 'ReplyMate API listening');
+  logger.info({ port: process.env.EMBEDDED_BACKEND === 'true' ? 'embedded' : listenPort }, 'ReplyMate API listening');
 }
 

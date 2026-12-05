@@ -23,7 +23,8 @@ leases run in-process (`runtime/memory-redis.ts`), and knowledge-base embeddings
 float32 blobs and ranked in-process with MySQL FULLTEXT for keyword matching (`src/vector-search.ts`).
 
 The web app starts the API and worker inside the same Node.js process
-(`apps/web/src/instrumentation.ts`) and proxies `/api/v1/*` to the API on `127.0.0.1:API_PORT`.
+(`apps/web/src/instrumentation.ts`); `/api/v1/*` requests are handed to the API in-process by
+`apps/web/scripts/http-bridge.cjs` (no second port, which shared hosts like Hostinger block).
 Run exactly one instance of the app.
 
 ## Setup
