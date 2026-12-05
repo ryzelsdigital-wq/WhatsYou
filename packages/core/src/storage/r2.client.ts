@@ -1,3 +1,4 @@
+import os from 'node:os';
 import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { promises as fs } from 'node:fs';
@@ -38,8 +39,13 @@ export class ObjectStorageService {
     }
 
     this.s3 = null;
+    // Without R2, files go to a persistent folder outside the app's deploy
+    // directory (Hostinger replaces that on every deploy): MEDIA_STORAGE_DIR,
+    // or ~/replymate-media by default.
     this.localFallbackDir = path.resolve(
-      config.localDevDir ?? path.resolve(__dirname, '../../../../.local-media'),
+      config.localDevDir ??
+        process.env.MEDIA_STORAGE_DIR ??
+        path.join(os.homedir(), 'replymate-media'),
     );
   }
 
