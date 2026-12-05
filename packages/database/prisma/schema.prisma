@@ -1,12 +1,13 @@
 generator client {
   provider        = "prisma-client-js"
-  previewFeatures = ["postgresqlExtensions"]
 }
 
+// Hostinger MySQL / MariaDB. Embeddings are stored as float32 binary and
+// ranked in the app (see src/vector-search.ts); keyword search uses FULLTEXT.
 datasource db {
-  provider   = "postgresql"
-  url        = env("DATABASE_URL")
-  extensions = [vector]
+  provider     = "mysql"
+  url          = env("DATABASE_URL")
+  relationMode = "foreignKeys"
 }
 
 // ============================================================
@@ -173,11 +174,11 @@ enum JobStatus {
 
 model Plan {
   id                    String   @id @default(cuid())
-  name                  String
+  name                  String   @db.MediumText
   slug                  String   @unique
-  description           String?
+  description           String?  @db.MediumText
   priceMonthlyCents     Int      @default(0)
-  currency              String   @default("USD")
+  currency              String   @default("USD") @db.VarChar(1000)
   monthlyReplies        Int      @default(500)
   maxDocuments          Int      @default(20)
   maxNumbers            Int      @default(1)
@@ -196,55 +197,55 @@ model Plan {
 }
 
 model Tenant {
-  id                             String       @id @default(cuid())
-  name                           String
-  slug                           String       @unique
-  status                         TenantStatus @default(TRIAL)
-  planId                         String
-  plan                           Plan         @relation(fields: [planId], references: [id])
+  id     String       @id @default(cuid())
+  name   String       @db.MediumText
+  slug   String       @unique
+  status TenantStatus @default(TRIAL)
+  planId String
+  plan   Plan         @relation(fields: [planId], references: [id])
 
   // Optional Super Admin overrides per tenant
-  overrideMonthlyReplies         Int?
-  overrideMaxDocuments           Int?
-  overrideMaxNumbers             Int?
-  overrideMaxKnowledgeChunks     Int?
-  overrideDailySendCapPerNumber  Int?
+  overrideMonthlyReplies        Int?
+  overrideMaxDocuments          Int?
+  overrideMaxNumbers            Int?
+  overrideMaxKnowledgeChunks    Int?
+  overrideDailySendCapPerNumber Int?
 
   // Business context injected into AI templates
-  businessName                   String
-  businessDescription            String?
-  timezone                       String       @default("UTC")
-  defaultLanguage                String       @default("en")
+  businessName        String  @db.MediumText
+  businessDescription String? @db.MediumText
+  timezone            String  @default("UTC") @db.VarChar(1000)
+  defaultLanguage     String  @default("en") @db.VarChar(1000)
 
-  trialEndsAt                    DateTime?
-  currentPeriodStart             DateTime?
-  currentPeriodEnd               DateTime?
-  createdAt                      DateTime     @default(now())
-  updatedAt                      DateTime     @updatedAt
+  trialEndsAt        DateTime?
+  currentPeriodStart DateTime?
+  currentPeriodEnd   DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
 
-  users                          User[]
-  emailOtps                      EmailOtp[]
-  inviteTokens                   InviteToken[]
-  refreshTokens                  RefreshToken[]
-  usageRecords                   TenantUsage[]
-  notifications                  Notification[]
-  auditLogs                      AuditLog[]
-  aiSettings                     TenantAiSettings?
-  whatsAppSession                WhatsAppSession?
-  whatsAppAuthStates             WhatsAppAuthState[]
-  whatsAppContacts               WhatsAppContact[]
-  whatsAppDailyQuotas            WhatsAppDailyQuota[]
-  documents                      Document[]
-  documentChunks                 DocumentChunk[]
-  documentFaqs                   DocumentFaq[]
-  unansweredQuestions            UnansweredQuestion[]
-  leads                          Lead[]
-  conversations                  Conversation[]
-  messages                       Message[]
-  leadActivities                 LeadActivity[]
-  aiUsageLogs                    AiUsageLog[]
-  googleSheetIntegration         GoogleSheetIntegration?
-  exportJobs                     ExportJob[]
+  users                  User[]
+  emailOtps              EmailOtp[]
+  inviteTokens           InviteToken[]
+  refreshTokens          RefreshToken[]
+  usageRecords           TenantUsage[]
+  notifications          Notification[]
+  auditLogs              AuditLog[]
+  aiSettings             TenantAiSettings?
+  whatsAppSession        WhatsAppSession?
+  whatsAppAuthStates     WhatsAppAuthState[]
+  whatsAppContacts       WhatsAppContact[]
+  whatsAppDailyQuotas    WhatsAppDailyQuota[]
+  documents              Document[]
+  documentChunks         DocumentChunk[]
+  documentFaqs           DocumentFaq[]
+  unansweredQuestions    UnansweredQuestion[]
+  leads                  Lead[]
+  conversations          Conversation[]
+  messages               Message[]
+  leadActivities         LeadActivity[]
+  aiUsageLogs            AiUsageLog[]
+  googleSheetIntegration GoogleSheetIntegration?
+  exportJobs             ExportJob[]
 
   @@index([planId])
   @@index([status])
@@ -255,7 +256,7 @@ model TenantUsage {
   id                       String    @id @default(cuid())
   tenantId                 String
   tenant                   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  periodKey                String    // "YYYY-MM"
+  periodKey                String // "YYYY-MM"
   aiRepliesUsed            Int       @default(0)
   whatsappMessagesInbound  Int       @default(0)
   whatsappMessagesOutbound Int       @default(0)
@@ -278,22 +279,22 @@ model TenantUsage {
 // ============================================================
 
 model User {
-  id              String     @id @default(cuid())
-  tenantId        String?    // Strictly NULL for SUPER_ADMIN, non-null for CLIENT_OWNER / CLIENT_AGENT
-  tenant          Tenant?    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  email           String     @unique
-  passwordHash    String?    // Null until invited owner/agent sets password
-  name            String
-  role            UserRole
-  status          UserStatus @default(PENDING_INVITE)
+  id                  String     @id @default(cuid())
+  tenantId            String? // Strictly NULL for SUPER_ADMIN, non-null for CLIENT_OWNER / CLIENT_AGENT
+  tenant              Tenant?    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  email               String     @unique
+  passwordHash        String?    @db.MediumText // Null until invited owner/agent sets password
+  name                String     @db.MediumText
+  role                UserRole
+  status              UserStatus @default(PENDING_INVITE)
   emailVerifiedAt     DateTime?
   lastLoginAt         DateTime?
   totpEnabled         Boolean    @default(false)
-  totpEncryptedSecret String?
-  totpSecretIv        String?
-  totpSecretAuthTag   String?
+  totpEncryptedSecret String?    @db.MediumText
+  totpSecretIv        String?    @db.MediumText
+  totpSecretAuthTag   String?    @db.MediumText
   createdAt           DateTime   @default(now())
-  updatedAt       DateTime   @updatedAt
+  updatedAt           DateTime   @updatedAt
 
   emailOtps              EmailOtp[]
   inviteTokens           InviteToken[]
@@ -314,23 +315,23 @@ model User {
 }
 
 model EmailOtp {
-  id                 String     @id @default(cuid())
-  userId             String
-  user               User       @relation(fields: [userId], references: [id], onDelete: Cascade)
-  tenantId           String?
-  tenant             Tenant?    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  challengeTokenHash String     @unique
-  codeHash           String
+  id                    String     @id @default(cuid())
+  userId                String
+  user                  User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tenantId              String?
+  tenant                Tenant?    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  challengeTokenHash    String     @unique
+  codeHash              String     @db.MediumText
   purpose               OtpPurpose @default(LOGIN_OTP)
-  authMethod            String     @default("EMAIL_OTP")
-  pendingTotpCiphertext String?
-  pendingTotpIv         String?
-  pendingTotpAuthTag    String?
+  authMethod            String     @default("EMAIL_OTP") @db.VarChar(1000)
+  pendingTotpCiphertext String?    @db.MediumText
+  pendingTotpIv         String?    @db.MediumText
+  pendingTotpAuthTag    String?    @db.MediumText
   attempts              Int        @default(0)
-  maxAttempts        Int        @default(5)
-  expiresAt          DateTime
-  consumedAt         DateTime?
-  createdAt          DateTime   @default(now())
+  maxAttempts           Int        @default(5)
+  expiresAt             DateTime
+  consumedAt            DateTime?
+  createdAt             DateTime   @default(now())
 
   @@index([userId, createdAt])
   @@index([tenantId])
@@ -363,8 +364,8 @@ model RefreshToken {
   familyId  String
   expiresAt DateTime
   revokedAt DateTime?
-  userAgent String?
-  ipAddress String?
+  userAgent String?   @db.MediumText
+  ipAddress String?   @db.MediumText
   createdAt DateTime  @default(now())
 
   @@index([userId])
@@ -380,8 +381,8 @@ model Notification {
   userId    String?
   user      User?            @relation(fields: [userId], references: [id], onDelete: SetNull)
   type      NotificationType
-  title     String
-  body      String
+  title     String           @db.MediumText
+  body      String           @db.MediumText
   metadata  Json?
   isRead    Boolean          @default(false)
   readAt    DateTime?
@@ -393,16 +394,16 @@ model Notification {
 
 model AuditLog {
   id           String   @id @default(cuid())
-  tenantId     String?  // Null only for platform-level SUPER_ADMIN actions
+  tenantId     String? // Null only for platform-level SUPER_ADMIN actions
   tenant       Tenant?  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   actorUserId  String?
   actorUser    User?    @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
   actorRole    UserRole
   action       String
-  resourceType String
-  resourceId   String?
-  metadata     Json?    // Strictly sanitized; never secrets, keys, OTPs, or message bodies
-  ipAddress    String?
+  resourceType String   @db.MediumText
+  resourceId   String?  @db.MediumText
+  metadata     Json? // Strictly sanitized; never secrets, keys, OTPs, or message bodies
+  ipAddress    String?  @db.MediumText
   createdAt    DateTime @default(now())
 
   @@index([tenantId, createdAt])
@@ -415,54 +416,54 @@ model AuditLog {
 // ============================================================
 
 model TenantAiSettings {
-  id                     String      @id @default(cuid())
-  tenantId               String      @unique
-  tenant                 Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  id       String @id @default(cuid())
+  tenantId String @unique
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
-  provider               LlmProvider @default(OPENAI)
-  chatModel              String      @default("gpt-4o-mini")
-  embeddingModel         String      @default("text-embedding-3-small")
-  promptVersion          String      @default("v1")
+  provider       LlmProvider @default(OPENAI)
+  chatModel      String      @default("gpt-4o-mini") @db.VarChar(1000)
+  embeddingModel String      @default("text-embedding-3-small") @db.VarChar(1000)
+  promptVersion  String      @default("v1") @db.VarChar(1000)
 
   // BYOK encrypted with AES-256-GCM at rest
-  useOwnApiKey           Boolean     @default(false)
-  encryptedApiKey        String?
-  apiKeyIv               String?
-  apiKeyAuthTag          String?
-  apiKeyLast4            String?
+  useOwnApiKey    Boolean @default(false)
+  encryptedApiKey String? @db.MediumText
+  apiKeyIv        String? @db.MediumText
+  apiKeyAuthTag   String? @db.MediumText
+  apiKeyLast4     String? @db.MediumText
 
   // Prompt template variables (system-reply.v1.md)
-  agentName              String      @default("Ayesha")
-  primaryGoal            String      @default("helping the customer and booking an order or consultation")
-  botDisclosureLine      String      @default("I am an AI assistant helping the team answer your questions quickly.")
-  tone                   String      @default("warm, polite, and helpful")
-  emojiPolicy            String      @default("sparingly (max 1-2 per reply)")
-  closingInstructions    String      @default("Ask for their name, city, and confirmation so a team member can finalize.")
-  discountRules          String      @default("standard listed prices only; no custom discounts")
-  contactInfo            String?
-  customInstructions     String?
-  fallbackMessage        String      @default("I will confirm this with our team and have someone follow up with you shortly.")
+  agentName           String  @default("Ayesha") @db.VarChar(1000)
+  primaryGoal         String  @default("helping the customer and booking an order or consultation") @db.VarChar(1000)
+  botDisclosureLine   String  @default("I am an AI assistant helping the team answer your questions quickly.") @db.VarChar(1000)
+  tone                String  @default("warm, polite, and helpful") @db.VarChar(1000)
+  emojiPolicy         String  @default("sparingly (max 1-2 per reply)") @db.VarChar(1000)
+  closingInstructions String  @default("Ask for their name, city, and confirmation so a team member can finalize.") @db.VarChar(1000)
+  discountRules       String  @default("standard listed prices only; no custom discounts") @db.VarChar(1000)
+  contactInfo         String? @db.MediumText
+  customInstructions  String? @db.MediumText
+  fallbackMessage     String  @default("I will confirm this with our team and have someone follow up with you shortly.") @db.VarChar(1000)
 
   // Business hours & alerts
-  businessHoursEnabled   Boolean     @default(false)
-  timezone               String      @default("UTC")
-  businessHoursJson      Json?       // { mon: { enabled, open, close }, ... }
-  awayMessage            String      @default("Thanks for messaging us! Our team is currently offline during closed hours and will reply as soon as we open.")
-  ownerAlertPhone        String?
-  dailySummaryEnabled    Boolean     @default(false)
-  dailySummaryTime       String      @default("20:00")
-  lastDailySummaryDate   String?
+  businessHoursEnabled Boolean @default(false)
+  timezone             String  @default("UTC") @db.VarChar(1000)
+  businessHoursJson    Json? // { mon: { enabled, open, close }, ... }
+  awayMessage          String  @default("Thanks for messaging us! Our team is currently offline during closed hours and will reply as soon as we open.") @db.VarChar(1000)
+  ownerAlertPhone      String? @db.MediumText
+  dailySummaryEnabled  Boolean @default(false)
+  dailySummaryTime     String  @default("20:00") @db.VarChar(1000)
+  lastDailySummaryDate String? @db.MediumText
 
   // RAG tuning
-  temperature            Float       @default(0.2)
-  maxContextChunks       Int         @default(6)
-  similarityThreshold    Float       @default(0.45)
-  minConfidenceThreshold Float       @default(0.55)
-  autoReplyEnabled       Boolean     @default(true)
-  replyDebounceMs        Int         @default(1500)
+  temperature            Float   @default(0.2)
+  maxContextChunks       Int     @default(6)
+  similarityThreshold    Float   @default(0.45)
+  minConfidenceThreshold Float   @default(0.55)
+  autoReplyEnabled       Boolean @default(true)
+  replyDebounceMs        Int     @default(1500)
 
-  createdAt              DateTime    @default(now())
-  updatedAt              DateTime    @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }
 
 // ============================================================
@@ -474,16 +475,16 @@ model WhatsAppSession {
   tenantId           String                @unique // Strictly 1 active session per tenant
   tenant             Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   status             WhatsAppSessionStatus @default(DISCONNECTED)
-  phoneNumber        String?
-  jid                String?
-  pushName           String?
-  qrCode             String?
+  phoneNumber        String?               @db.MediumText
+  jid                String?               @db.MediumText
+  pushName           String?               @db.MediumText
+  qrCode             String?               @db.MediumText
   qrExpiresAt        DateTime?
   workerOwnerId      String?
   reconnectAttempts  Int                   @default(0)
   lastConnectedAt    DateTime?
   lastDisconnectedAt DateTime?
-  disconnectReason   String?
+  disconnectReason   String?               @db.MediumText
   createdAt          DateTime              @default(now())
   updatedAt          DateTime              @updatedAt
 
@@ -501,9 +502,9 @@ model WhatsAppAuthState {
   session       WhatsAppSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
   keyType       String
   keyId         String
-  encryptedData String
-  iv            String
-  authTag       String
+  encryptedData String          @db.MediumText
+  iv            String          @db.MediumText
+  authTag       String          @db.MediumText
   updatedAt     DateTime        @updatedAt
 
   @@unique([tenantId, keyType, keyId])
@@ -516,7 +517,7 @@ model WhatsAppContact {
   tenant         Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   remoteJid      String
   phoneNumber    String
-  pushName       String?
+  pushName       String?  @db.MediumText
   firstInboundAt DateTime @default(now())
   lastInboundAt  DateTime @default(now())
   createdAt      DateTime @default(now())
@@ -531,7 +532,7 @@ model WhatsAppDailyQuota {
   tenantId    String
   tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   phoneNumber String
-  dateKey     String   // "YYYY-MM-DD"
+  dateKey     String // "YYYY-MM-DD"
   sentCount   Int      @default(0)
   updatedAt   DateTime @updatedAt
 
@@ -540,32 +541,32 @@ model WhatsAppDailyQuota {
 }
 
 // ============================================================
-// PHASE 3: KNOWLEDGE BASE, PGVECTOR CHUNKS, FAQS & UNANSWERED
+// PHASE 3: KNOWLEDGE BASE, VECTOR CHUNKS, FAQS & UNANSWERED
 // ============================================================
 
 model Document {
-  id               String             @id @default(cuid())
+  id               String  @id @default(cuid())
   tenantId         String
-  tenant           Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenant           Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   uploadedByUserId String?
-  uploadedBy       User?              @relation(fields: [uploadedByUserId], references: [id], onDelete: SetNull)
+  uploadedBy       User?   @relation(fields: [uploadedByUserId], references: [id], onDelete: SetNull)
 
-  title            String
-  sourceType       DocumentSourceType @default(FILE)
-  fileName         String?
-  mimeType         String?
-  fileSizeBytes    Int?
-  storageKey       String?            // Cloudflare R2 key
-  sourceUrl        String?
-  crawlMaxPages    Int?
-  pagesCrawled     Int                @default(0)
-  checksumSha256   String?
-  status           DocumentStatus     @default(PENDING)
-  chunkCount       Int                @default(0)
-  errorMessage     String?
-  processedAt      DateTime?
-  createdAt        DateTime           @default(now())
-  updatedAt        DateTime           @updatedAt
+  title          String             @db.MediumText
+  sourceType     DocumentSourceType @default(FILE)
+  fileName       String?            @db.MediumText
+  mimeType       String?            @db.MediumText
+  fileSizeBytes  Int?
+  storageKey     String?            @db.MediumText // Cloudflare R2 key
+  sourceUrl      String?            @db.MediumText
+  crawlMaxPages  Int?
+  pagesCrawled   Int                @default(0)
+  checksumSha256 String?            @db.MediumText
+  status         DocumentStatus     @default(PENDING)
+  chunkCount     Int                @default(0)
+  errorMessage   String?            @db.MediumText
+  processedAt    DateTime?
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
 
   chunks DocumentChunk[]
   faqs   DocumentFaq[]
@@ -575,24 +576,24 @@ model Document {
 }
 
 model DocumentChunk {
-  id             String                       @id @default(cuid())
-  tenantId       String
-  tenant         Tenant                       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  documentId     String
-  document       Document                     @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  id         String   @id @default(cuid())
+  tenantId   String
+  tenant     Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  documentId String
+  document   Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
 
   chunkIndex     Int
-  content        String
+  content        String   @db.MediumText
   tokenCount     Int
-  metadata       Json?                        // { sourceName, page, url, heading }
-  embedding      Unsupported("vector(1536)")?
-  contentTsv     Unsupported("tsvector")?
-  embeddingModel String?
-  createdAt      DateTime                     @default(now())
+  metadata       Json? // { sourceName, page, url, heading }
+  embedding      Bytes?   @db.MediumBlob // float32 little-endian
+  embeddingModel String?  @db.MediumText
+  createdAt      DateTime @default(now())
 
   @@unique([documentId, chunkIndex])
   @@index([tenantId])
   @@index([tenantId, documentId])
+  @@fulltext([content])
 }
 
 model DocumentFaq {
@@ -601,8 +602,8 @@ model DocumentFaq {
   tenant     Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   documentId String
   document   Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
-  question   String
-  answer     String
+  question   String   @db.MediumText
+  answer     String   @db.MediumText
   isApproved Boolean  @default(false)
   createdAt  DateTime @default(now())
 
@@ -614,8 +615,8 @@ model UnansweredQuestion {
   tenantId           String
   tenant             Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   source             UnansweredSource @default(WHATSAPP)
-  conversationId     String?
-  questionText       String
+  conversationId     String?          @db.MediumText
+  questionText       String           @db.MediumText
   reason             UnansweredReason
   topSimilarityScore Float?
   status             UnansweredStatus @default(OPEN)
@@ -631,34 +632,34 @@ model UnansweredQuestion {
 // ============================================================
 
 model Lead {
-  id                String     @id @default(cuid())
-  tenantId          String
-  tenant            Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  assignedToUserId  String?
-  assignedTo        User?      @relation(fields: [assignedToUserId], references: [id], onDelete: SetNull)
+  id               String  @id @default(cuid())
+  tenantId         String
+  tenant           Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  assignedToUserId String?
+  assignedTo       User?   @relation(fields: [assignedToUserId], references: [id], onDelete: SetNull)
 
-  phoneNumber       String
-  name              String?
-  city              String?
-  interest          String?
-  budget            String?
-  quantity          String?
-  preferredTime     String?
-  notes             String?
-  summary           String?
-  status            LeadStatus @default(NEW)
-  score             LeadScore  @default(COLD)
-  source            String     @default("WHATSAPP")
-  lastMessageAt     DateTime?
-  nextFollowUpAt    DateTime?
+  phoneNumber    String
+  name           String?    @db.MediumText
+  city           String?    @db.MediumText
+  interest       String?    @db.MediumText
+  budget         String?    @db.MediumText
+  quantity       String?    @db.MediumText
+  preferredTime  String?    @db.MediumText
+  notes          String?    @db.MediumText
+  summary        String?    @db.MediumText
+  status         LeadStatus @default(NEW)
+  score          LeadScore  @default(COLD)
+  source         String     @default("WHATSAPP") @db.VarChar(1000)
+  lastMessageAt  DateTime?
+  nextFollowUpAt DateTime?
 
   // Google Sheets sync tracking
-  sheetSyncPending  Boolean    @default(true)
+  sheetSyncPending  Boolean   @default(true)
   sheetRowNumber    Int?
   lastSheetSyncedAt DateTime?
 
-  createdAt         DateTime   @default(now())
-  updatedAt         DateTime   @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   conversation Conversation?
   activities   LeadActivity[]
@@ -671,30 +672,30 @@ model Lead {
 }
 
 model Conversation {
-  id                 String           @id @default(cuid())
-  tenantId           String
-  tenant             Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  leadId             String           @unique
-  lead               Lead             @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  id       String @id @default(cuid())
+  tenantId String
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  leadId   String @unique
+  lead     Lead   @relation(fields: [leadId], references: [id], onDelete: Cascade)
 
-  remoteJid          String
-  mode               ConversationMode @default(AI)
-  assignedAgentId    String?
-  assignedAgent      User?            @relation("ConversationAssignedAgent", fields: [assignedAgentId], references: [id], onDelete: SetNull)
-  handedOffByUserId  String?
-  handedOffBy        User?            @relation("ConversationHandedOffBy", fields: [handedOffByUserId], references: [id], onDelete: SetNull)
-  handedOffAt        DateTime?
-  handoffReason      String?
-  aiResumedAt        DateTime?
-  awayMessageSentAt  DateTime?
-  awayWindowKey      String?
+  remoteJid         String
+  mode              ConversationMode @default(AI)
+  assignedAgentId   String?
+  assignedAgent     User?            @relation("ConversationAssignedAgent", fields: [assignedAgentId], references: [id], onDelete: SetNull)
+  handedOffByUserId String?
+  handedOffBy       User?            @relation("ConversationHandedOffBy", fields: [handedOffByUserId], references: [id], onDelete: SetNull)
+  handedOffAt       DateTime?
+  handoffReason     String?          @db.MediumText
+  aiResumedAt       DateTime?
+  awayMessageSentAt DateTime?
+  awayWindowKey     String?          @db.MediumText
 
-  unreadCount        Int              @default(0)
+  unreadCount        Int       @default(0)
   lastMessageAt      DateTime?
-  lastMessagePreview String?
-  isArchived         Boolean          @default(false)
-  createdAt          DateTime         @default(now())
-  updatedAt          DateTime         @updatedAt
+  lastMessagePreview String?   @db.MediumText
+  isArchived         Boolean   @default(false)
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
 
   messages Message[]
 
@@ -704,34 +705,34 @@ model Conversation {
 }
 
 model Message {
-  id                  String                @id @default(cuid())
-  tenantId            String
-  tenant              Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  conversationId      String
-  conversation        Conversation          @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  id             String       @id @default(cuid())
+  tenantId       String
+  tenant         Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
 
-  whatsappMessageId   String?
-  direction           MessageDirection
-  senderType          MessageSenderType
-  senderUserId        String?
-  senderUser          User?                 @relation(fields: [senderUserId], references: [id], onDelete: SetNull)
+  whatsappMessageId String?
+  direction         MessageDirection
+  senderType        MessageSenderType
+  senderUserId      String?
+  senderUser        User?             @relation(fields: [senderUserId], references: [id], onDelete: SetNull)
 
-  messageType         MessageType           @default(TEXT)
-  content             String
-  transcript          String?
-  mediaStorageKey     String?
-  status              MessageDeliveryStatus @default(QUEUED)
-  errorMessage        String?
+  messageType     MessageType           @default(TEXT)
+  content         String                @db.MediumText
+  transcript      String?               @db.MediumText
+  mediaStorageKey String?               @db.MediumText
+  status          MessageDeliveryStatus @default(QUEUED)
+  errorMessage    String?               @db.MediumText
 
-  aiModelUsed         String?
+  aiModelUsed         String? @db.MediumText
   confidenceScore     Float?
-  ragChunkIds         String[]              @default([])
+  ragChunkIds         Json? // string[] of DocumentChunk ids
   tokensPrompt        Int?
   tokensCompletion    Int?
   estimatedCostMicros Int?
 
-  sentAt              DateTime?
-  createdAt           DateTime              @default(now())
+  sentAt    DateTime?
+  createdAt DateTime  @default(now())
 
   @@unique([tenantId, whatsappMessageId])
   @@index([tenantId, conversationId, createdAt])
@@ -745,7 +746,7 @@ model LeadActivity {
   lead      Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
   userId    String?
   user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
-  type      String
+  type      String   @db.MediumText
   metadata  Json?
   createdAt DateTime @default(now())
 
@@ -756,9 +757,9 @@ model AiUsageLog {
   id             String      @id @default(cuid())
   tenantId       String
   tenant         Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  conversationId String?
+  conversationId String?     @db.MediumText
   provider       LlmProvider
-  model          String
+  model          String      @db.MediumText
   operation      AiOperation
   tokensInput    Int         @default(0)
   tokensOutput   Int         @default(0)
@@ -775,43 +776,70 @@ model AiUsageLog {
 // ============================================================
 
 model GoogleSheetIntegration {
-  id                    String          @id @default(cuid())
-  tenantId              String          @unique
-  tenant                Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  id       String @id @default(cuid())
+  tenantId String @unique
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
-  isEnabled             Boolean         @default(false)
-  spreadsheetId         String?
-  spreadsheetTitle      String?
-  sheetTabName          String          @default("Leads")
+  isEnabled        Boolean @default(false)
+  spreadsheetId    String? @db.MediumText
+  spreadsheetTitle String? @db.MediumText
+  sheetTabName     String  @default("Leads") @db.VarChar(1000)
 
-  googleEmail           String?
-  encryptedRefreshToken String?
-  tokenIv               String?
-  tokenAuthTag          String?
+  googleEmail           String? @db.MediumText
+  encryptedRefreshToken String? @db.MediumText
+  tokenIv               String? @db.MediumText
+  tokenAuthTag          String? @db.MediumText
 
-  lastSyncAt            DateTime?
-  lastSyncStatus        SheetSyncStatus @default(IDLE)
-  lastSyncError         String?
-  createdAt             DateTime        @default(now())
-  updatedAt             DateTime        @updatedAt
+  lastSyncAt     DateTime?
+  lastSyncStatus SheetSyncStatus @default(IDLE)
+  lastSyncError  String?         @db.MediumText
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
 }
 
 model ExportJob {
-  id                String       @id @default(cuid())
+  id                String  @id @default(cuid())
   tenantId          String
-  tenant            Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenant            Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   requestedByUserId String?
-  requestedBy       User?        @relation(fields: [requestedByUserId], references: [id], onDelete: SetNull)
+  requestedBy       User?   @relation(fields: [requestedByUserId], references: [id], onDelete: SetNull)
 
-  format            ExportFormat
-  status            JobStatus    @default(PENDING)
-  filters           Json?
-  storageKey        String?
-  rowCount          Int?
-  errorMessage      String?
-  expiresAt         DateTime?
-  createdAt         DateTime     @default(now())
-  completedAt       DateTime?
+  format       ExportFormat
+  status       JobStatus    @default(PENDING)
+  filters      Json?
+  storageKey   String?      @db.MediumText
+  rowCount     Int?
+  errorMessage String?      @db.MediumText
+  expiresAt    DateTime?
+  createdAt    DateTime     @default(now())
+  completedAt  DateTime?
 
   @@index([tenantId, createdAt])
+}
+
+// ============================================================
+// BACKGROUND JOB QUEUE (replaces Redis/BullMQ, see src/runtime/queue.ts)
+// ============================================================
+
+model QueueJob {
+  id           String    @id @default(cuid())
+  queue        String    @db.VarChar(64)
+  name         String    @db.VarChar(128)
+  jobKey       String?   @db.VarChar(191) // caller-supplied jobId, unique per queue
+  data         Json
+  opts         Json
+  status       String    @default("waiting") @db.VarChar(16) // waiting | delayed | active | completed | failed
+  priority     Int       @default(0)
+  attemptsMade Int       @default(0)
+  runAt        DateTime  @default(now())
+  lockToken    String?   @db.VarChar(64)
+  lockedUntil  DateTime?
+  result       Json?
+  failedReason String?   @db.MediumText
+  createdAt    DateTime  @default(now())
+  finishedAt   DateTime?
+
+  @@unique([queue, jobKey])
+  @@index([queue, status, runAt])
+  @@index([queue, status, finishedAt])
 }

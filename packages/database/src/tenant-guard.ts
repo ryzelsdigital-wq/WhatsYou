@@ -260,7 +260,7 @@ export function createTenantScopedClient(baseClient: PrismaClient) {
             return runQuery({ ...typedArgs, data });
           }
 
-          if (operation === 'createMany' || operation === 'createManyAndReturn') {
+          if (operation === 'createMany' || (operation as string) === 'createManyAndReturn') {
             const rawData = typedArgs.data;
             const list = Array.isArray(rawData) ? rawData : [rawData];
             const data = list.map((item) =>

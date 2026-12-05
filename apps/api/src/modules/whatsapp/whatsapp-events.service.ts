@@ -1,5 +1,5 @@
 import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
-import Redis from 'ioredis';
+import { MemoryRedis as Redis } from '@replymate/database';
 import { Observable, interval, map, merge } from 'rxjs';
 import { createRedactedLogger } from '@replymate/core';
 import { WhatsAppRealtimeEvent, whatsAppRealtimeEventSchema } from '@replymate/shared';

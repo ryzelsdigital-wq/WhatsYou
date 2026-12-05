@@ -10,7 +10,8 @@ const workerEnvSchema = z.object({
     .optional()
     .transform((v) => v?.trim() || `worker-${os.hostname()}-${process.pid}`),
   DATABASE_URL: z.string().min(1),
-  REDIS_URL: z.string().min(1),
+  // Unused: queues and pub/sub run in-process (MySQL + memory), kept for compatibility
+  REDIS_URL: z.string().optional(),
   ENCRYPTION_MASTER_KEY: z.string().length(64),
   SMTP_HOST: z.string().min(1).default('localhost'),
   SMTP_PORT: z.coerce.number().int().positive().default(1025),

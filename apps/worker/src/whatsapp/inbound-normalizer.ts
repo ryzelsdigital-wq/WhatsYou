@@ -1,5 +1,5 @@
 import { downloadMediaMessage, proto, WAMessage, WASocket } from '@whiskeysockets/baileys';
-import { Queue } from 'bullmq';
+import { Queue } from '@replymate/database';
 import { createRedactedLogger, ObjectStorageService } from '@replymate/core';
 import { getRawPrismaClient, runWithTenantContext } from '@replymate/database';
 import type { IncomingMessageJobPayload } from '@replymate/shared';

@@ -1,6 +1,6 @@
-import { Job, Queue, Worker } from 'bullmq';
-import type { ConnectionOptions } from 'bullmq';
-import type Redis from 'ioredis';
+import { Job, Queue, Worker } from '@replymate/database';
+import type { ConnectionOptions } from '@replymate/database';
+import type { MemoryRedis as Redis } from '@replymate/database';
 import {
   createRedactedLogger,
   createTranscriptionProvider,

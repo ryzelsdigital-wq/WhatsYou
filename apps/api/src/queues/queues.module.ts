@@ -1,6 +1,6 @@
 import { Global, Injectable, Module, OnModuleDestroy } from '@nestjs/common';
-import { Queue, QueueEvents } from 'bullmq';
-import Redis from 'ioredis';
+import { Queue, QueueEvents } from '@replymate/database';
+import { MemoryRedis as Redis } from '@replymate/database';
 import {
   DailySummaryJobPayload,
   EMAIL_JOB_NAMES,

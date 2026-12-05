@@ -1,7 +1,7 @@
 import ExcelJS from 'exceljs';
 import Papa from 'papaparse';
-import { Job, Worker } from 'bullmq';
-import type { ConnectionOptions } from 'bullmq';
+import { Job, Worker } from '@replymate/database';
+import type { ConnectionOptions } from '@replymate/database';
 import { createRedactedLogger, ObjectStorageService } from '@replymate/core';
 import { getRawPrismaClient, runWithTenantContext } from '@replymate/database';
 import { leadExportJobSchema, QUEUE_NAMES } from '@replymate/shared';
@@ -127,10 +127,10 @@ export function createLeadExportWorker(
               ...(filters.search
                 ? {
                     OR: [
-                      { name: { contains: filters.search, mode: 'insensitive' } },
-                      { phoneNumber: { contains: filters.search, mode: 'insensitive' } },
-                      { city: { contains: filters.search, mode: 'insensitive' } },
-                      { interest: { contains: filters.search, mode: 'insensitive' } },
+                      { name: { contains: filters.search } },
+                      { phoneNumber: { contains: filters.search } },
+                      { city: { contains: filters.search } },
+                      { interest: { contains: filters.search } },
                     ],
                   }
                 : {}),

@@ -83,14 +83,14 @@ export class AdminService {
     }
     if (query.search) {
       where.OR = [
-        { name: { contains: query.search, mode: 'insensitive' } },
-        { businessName: { contains: query.search, mode: 'insensitive' } },
-        { slug: { contains: query.search, mode: 'insensitive' } },
+        { name: { contains: query.search } },
+        { businessName: { contains: query.search } },
+        { slug: { contains: query.search } },
         {
           users: {
             some: {
               role: 'CLIENT_OWNER',
-              email: { contains: query.search, mode: 'insensitive' },
+              email: { contains: query.search },
             },
           },
         },

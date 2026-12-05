@@ -1,7 +1,7 @@
 import path from 'node:path';
 import dotenv from 'dotenv';
-import { Queue } from 'bullmq';
-import Redis from 'ioredis';
+import { Queue } from '@replymate/database';
+import { MemoryRedis as Redis } from '@replymate/database';
 import { createRedactedLogger, ObjectStorageService } from '@replymate/core';
 import { disconnectPrisma } from '@replymate/database';
 import {

@@ -1,5 +1,5 @@
-import { Job, Worker } from 'bullmq';
-import type { ConnectionOptions } from 'bullmq';
+import { Job, Worker } from '@replymate/database';
+import type { ConnectionOptions } from '@replymate/database';
 import { EmailService, createRedactedLogger } from '@replymate/core';
 import { QUEUE_NAMES, emailJobPayloadSchema } from '@replymate/shared';
 import type { WorkerEnv } from '../config/env.schema';

@@ -1,6 +1,6 @@
-import { DelayedError, Job, UnrecoverableError, Worker } from 'bullmq';
-import type { ConnectionOptions } from 'bullmq';
-import Redis from 'ioredis';
+import { DelayedError, Job, UnrecoverableError, Worker } from '@replymate/database';
+import type { ConnectionOptions } from '@replymate/database';
+import { MemoryRedis as Redis } from '@replymate/database';
 import { createRedactedLogger } from '@replymate/core';
 import { getRawPrismaClient, PrismaClient, runWithTenantContext } from '@replymate/database';
 import {

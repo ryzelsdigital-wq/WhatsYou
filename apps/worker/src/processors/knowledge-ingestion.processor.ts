@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { Job, Worker } from 'bullmq';
-import type { ConnectionOptions } from 'bullmq';
+import { Job, Worker } from '@replymate/database';
+import type { ConnectionOptions } from '@replymate/database';
 import { z } from 'zod';
 import {
   createChatProvider,
@@ -11,7 +11,7 @@ import {
   PlatformLlmKeys,
   renderPromptTemplate,
 } from '@replymate/core';
-import { getRawPrismaClient, runWithTenantContext } from '@replymate/database';
+import { encodeEmbedding, getRawPrismaClient, Prisma, runWithTenantContext } from '@replymate/database';
 import { knowledgeIngestionJobSchema, QUEUE_NAMES } from '@replymate/shared';
 import type { WorkerEnv } from '../config/env.schema';
 import { crawlWebSource, extractDocumentSections } from '../parsers/document-extractor';
@@ -146,31 +146,19 @@ export function createKnowledgeIngestionWorker(
               where: { documentId: doc.id, tenantId: payload.tenantId },
             });
 
-            for (let idx = 0; idx < chunks.length; idx++) {
-              const chunk = chunks[idx]!;
-              const vector = allVectors[idx]!;
-              const vectorLiteral = `[${vector.join(',')}]`;
-              const chunkId = `chk_${randomUUID().replace(/-/g, '')}`;
-
-              await tx.$executeRaw`
-                INSERT INTO "DocumentChunk" (
-                  "id", "tenantId", "documentId", "chunkIndex", "content",
-                  "tokenCount", "metadata", "embedding", "embeddingModel", "createdAt"
-                )
-                VALUES (
-                  ${chunkId},
-                  ${payload.tenantId},
-                  ${doc.id},
-                  ${chunk.chunkIndex},
-                  ${chunk.content},
-                  ${chunk.tokenCount},
-                  ${JSON.stringify(chunk.metadata)}::jsonb,
-                  ${vectorLiteral}::vector,
-                  ${embedModel},
-                  NOW()
-                )
-              `;
-            }
+            await tx.documentChunk.createMany({
+              data: chunks.map((chunk, idx) => ({
+                id: `chk_${randomUUID().replace(/-/g, '')}`,
+                tenantId: payload.tenantId,
+                documentId: doc.id,
+                chunkIndex: chunk.chunkIndex,
+                content: chunk.content,
+                tokenCount: chunk.tokenCount,
+                metadata: chunk.metadata as Prisma.InputJsonValue,
+                embedding: encodeEmbedding(allVectors[idx]!),
+                embeddingModel: embedModel,
+              })),
+            });
 
             const totalTenantChunks = await tx.documentChunk.count({
               where: { tenantId: payload.tenantId },

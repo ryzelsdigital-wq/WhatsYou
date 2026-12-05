@@ -41,10 +41,10 @@ export class LeadsService {
       ...(query.search
         ? {
             OR: [
-              { name: { contains: query.search, mode: 'insensitive' } },
-              { phoneNumber: { contains: query.search, mode: 'insensitive' } },
-              { city: { contains: query.search, mode: 'insensitive' } },
-              { interest: { contains: query.search, mode: 'insensitive' } },
+              { name: { contains: query.search } },
+              { phoneNumber: { contains: query.search } },
+              { city: { contains: query.search } },
+              { interest: { contains: query.search } },
             ],
           }
         : {}),

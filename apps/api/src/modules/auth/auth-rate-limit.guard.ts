@@ -7,7 +7,7 @@ import {
   OnModuleDestroy,
 } from '@nestjs/common';
 import type { Request } from 'express';
-import Redis from 'ioredis';
+import { MemoryRedis as Redis } from '@replymate/database';
 import { getApiEnv } from '../../config/env.schema';
 
 const WINDOW_SECONDS = 300;

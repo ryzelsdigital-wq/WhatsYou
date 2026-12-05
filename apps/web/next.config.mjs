@@ -28,8 +28,6 @@ const nextConfig = {
       '@nestjs/common',
       '@nestjs/platform-express',
       '@whiskeysockets/baileys',
-      'bullmq',
-      'ioredis',
       'pdf-parse',
       'mammoth',
       'exceljs',

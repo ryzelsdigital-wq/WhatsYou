@@ -20,6 +20,20 @@ export {
 } from './client';
 export {
   searchTenantKnowledgeChunks,
+  encodeEmbedding,
   type HybridSearchParams,
   type HybridSearchResult,
 } from './vector-search';
+export {
+  Queue,
+  Worker,
+  QueueEvents,
+  Job,
+  DelayedError,
+  UnrecoverableError,
+  type ConnectionOptions,
+  type JobsOptions,
+  type QueueOptions,
+  type WorkerOptions,
+} from './runtime/queue';
+export { MemoryRedis } from './runtime/memory-redis';

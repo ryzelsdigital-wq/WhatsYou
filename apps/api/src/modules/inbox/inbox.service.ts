@@ -36,10 +36,10 @@ export class InboxService {
       ...(query.search
         ? {
             OR: [
-              { remoteJid: { contains: query.search, mode: 'insensitive' } },
-              { lastMessagePreview: { contains: query.search, mode: 'insensitive' } },
-              { lead: { name: { contains: query.search, mode: 'insensitive' } } },
-              { lead: { phoneNumber: { contains: query.search, mode: 'insensitive' } } },
+              { remoteJid: { contains: query.search } },
+              { lastMessagePreview: { contains: query.search } },
+              { lead: { name: { contains: query.search } } },
+              { lead: { phoneNumber: { contains: query.search } } },
             ],
           }
         : {}),
