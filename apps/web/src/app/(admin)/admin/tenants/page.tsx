@@ -9,6 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { ApiError, apiFetch } from '@/lib/api-client';
+import { humanize } from '@/lib/labels';
 
 interface PlanRow {
   id: string;
@@ -173,27 +174,27 @@ export default function AdminTenantsPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Accounts &amp; Invitations</h1>
+          <h1 className="large-title">Businesses</h1>
           <p className="text-sm text-muted-foreground">
             Create individual user accounts, send invitation links, look up accounts, and manage status.
           </p>
         </div>
         <Button onClick={() => setShowCreate((v) => !v)}>
           <Plus className="mr-2 h-4 w-4" />
-          Invite User / Create Account
+          Add business
         </Button>
       </div>
 
       {error && (
-        <div className="rounded-md border border-destructive/30 bg-destructive/10 px-4 py-2 text-sm text-destructive">
+        <div className="rounded-xl bg-destructive/10 px-4 py-2 text-sm text-destructive">
           {error}
         </div>
       )}
       {banner && (
-        <div className="space-y-2 rounded-md border border-primary/30 bg-primary/10 px-4 py-3 text-sm text-primary">
+        <div className="space-y-2 rounded-xl bg-primary/10 px-4 py-3 text-sm text-primary">
           <div>{banner}</div>
           {inviteLink && (
-            <div className="flex flex-wrap items-center gap-2 rounded bg-white p-2 text-xs text-slate-800">
+            <div className="flex flex-wrap items-center gap-2 rounded-lg bg-fill/10 p-2 text-xs text-foreground">
               <code className="max-w-full flex-1 break-all font-mono">{inviteLink}</code>
               <Button type="button" variant="outline" size="sm" onClick={() => void handleCopyInvite()}>
                 {copiedInvite ? <Check className="mr-1 h-3.5 w-3.5" /> : <Copy className="mr-1 h-3.5 w-3.5" />}
@@ -250,7 +251,7 @@ export default function AdminTenantsPage() {
               <div className="space-y-1.5">
                 <Label>Plan</Label>
                 <select
-                  className="flex h-9 w-full rounded-md border border-input bg-card px-3 text-sm"
+                  className="flex h-9 w-full rounded-md field px-3 text-sm"
                   value={form.planId}
                   onChange={(e) => setForm({ ...form, planId: e.target.value })}
                 >
@@ -261,7 +262,7 @@ export default function AdminTenantsPage() {
                   ))}
                 </select>
               </div>
-              <details className="rounded-md border bg-slate-50/60 p-3 md:col-span-2">
+              <details className="rounded-md border bg-fill/8 p-3 md:col-span-2">
                 <summary className="cursor-pointer text-xs font-medium text-muted-foreground">
                   Optional: Public Display Name, Initial Status &amp; Custom Limit Overrides
                 </summary>
@@ -277,7 +278,7 @@ export default function AdminTenantsPage() {
                   <div className="space-y-1.5">
                     <Label>Initial Status</Label>
                     <select
-                      className="flex h-9 w-full rounded-md border border-input bg-card px-3 text-sm"
+                      className="flex h-9 w-full rounded-md field px-3 text-sm"
                       value={form.status}
                       onChange={(e) => setForm({ ...form, status: e.target.value as 'ACTIVE' | 'TRIAL' })}
                     >
@@ -343,7 +344,7 @@ export default function AdminTenantsPage() {
               />
             </div>
             <select
-              className="h-9 rounded-md border border-input bg-card px-3 text-sm"
+              className="h-9 rounded-md field px-3 text-sm"
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
             >
@@ -365,7 +366,7 @@ export default function AdminTenantsPage() {
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
-                <thead className="border-b text-xs uppercase text-muted-foreground">
+                <thead className="border-b text-[0.8125rem] text-muted-foreground">
                   <tr>
                     <th className="pb-3 pr-4">Tenant</th>
                     <th className="pb-3 pr-4">Plan</th>
@@ -377,7 +378,7 @@ export default function AdminTenantsPage() {
                 </thead>
                 <tbody className="divide-y">
                   {tenants.map((t) => (
-                    <tr key={t.id} className="hover:bg-slate-50/70">
+                    <tr key={t.id} className="hover:bg-fill/8">
                       <td className="py-3 pr-4">
                         <div className="font-medium">{t.name}</div>
                         <div className="text-xs text-muted-foreground">{t.slug}</div>
@@ -395,7 +396,7 @@ export default function AdminTenantsPage() {
                                 : 'default'
                           }
                         >
-                          {t.status}
+                          {humanize(t.status)}
                         </Badge>
                       </td>
                       <td className="py-3 pr-4">

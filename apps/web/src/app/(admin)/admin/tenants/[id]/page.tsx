@@ -10,6 +10,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { ApiError, apiFetch } from '@/lib/api-client';
+import { humanize } from '@/lib/labels';
 
 interface PlanRow {
   id: string;
@@ -130,22 +131,22 @@ export default function AdminTenantDetailPage() {
             </Button>
           </Link>
           <div>
-            <h1 className="text-2xl font-bold">{tenant.name}</h1>
+            <h1 className="large-title">{tenant.name}</h1>
             <p className="text-xs text-muted-foreground">{tenant.slug}</p>
           </div>
         </div>
         <Badge variant={tenant.status === 'SUSPENDED' ? 'destructive' : 'default'}>
-          {tenant.status}
+          {humanize(tenant.status)}
         </Badge>
       </div>
 
       {message && (
-        <div className="rounded-md border border-primary/30 bg-primary/10 px-4 py-2 text-sm text-primary">
+        <div className="rounded-xl bg-primary/10 px-4 py-2 text-sm text-primary">
           {message}
         </div>
       )}
       {error && (
-        <div className="rounded-md border border-destructive/30 bg-destructive/10 px-4 py-2 text-sm text-destructive">
+        <div className="rounded-xl bg-destructive/10 px-4 py-2 text-sm text-destructive">
           {error}
         </div>
       )}
@@ -170,7 +171,7 @@ export default function AdminTenantDetailPage() {
             <div className="space-y-1.5">
               <Label>Assigned Plan</Label>
               <select
-                className="flex h-9 w-full rounded-md border border-input bg-card px-3 text-sm"
+                className="flex h-9 w-full rounded-md field px-3 text-sm"
                 value={form.planId}
                 onChange={(e) => setForm({ ...form, planId: e.target.value })}
               >
@@ -223,7 +224,7 @@ export default function AdminTenantDetailPage() {
         </CardHeader>
         <CardContent>
           <table className="w-full text-left text-sm">
-            <thead className="border-b text-xs uppercase text-muted-foreground">
+            <thead className="border-b text-[0.8125rem] text-muted-foreground">
               <tr>
                 <th className="pb-2">Billing Period</th>
                 <th className="pb-2">AI Replies Used</th>

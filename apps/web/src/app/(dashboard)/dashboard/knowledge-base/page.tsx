@@ -26,6 +26,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { ApiError, apiFetch } from '@/lib/api-client';
+import { humanize } from '@/lib/labels';
 
 const DOC_STATUS_BADGE: Record<
   DocumentDto['status'],
@@ -226,7 +227,7 @@ export default function KnowledgeBasePage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Knowledge Base</h1>
+          <h1 className="large-title">Knowledge</h1>
           <p className="text-sm text-muted-foreground">
             Upload files or crawl website URLs. Your AI agent answers strictly using these sources.
           </p>
@@ -238,12 +239,12 @@ export default function KnowledgeBasePage() {
       </div>
 
       {error && (
-        <div className="rounded-md border border-destructive/30 bg-destructive/10 px-4 py-2 text-sm text-destructive">
+        <div className="rounded-xl bg-destructive/10 px-4 py-2 text-sm text-destructive">
           {error}
         </div>
       )}
       {aiSettings && !aiSettings.hasApiKey && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border bg-warning/12 px-4 py-3 text-sm text-[hsl(30_100%_32%)] dark:text-warning">
           <span>
             No personal AI API key saved yet. Add your OpenAI or Gemini API key so documents can be indexed and Test Bot can reply.
           </span>
@@ -255,7 +256,7 @@ export default function KnowledgeBasePage() {
         </div>
       )}
       {notice && (
-        <div className="rounded-md border border-primary/30 bg-primary/10 px-4 py-2 text-sm text-primary">
+        <div className="rounded-xl bg-primary/10 px-4 py-2 text-sm text-primary">
           {notice}
         </div>
       )}
@@ -396,7 +397,7 @@ export default function KnowledgeBasePage() {
                     <Label>Paste Prompt / Assistant Instructions</Label>
                     <textarea
                       rows={6}
-                      className="flex w-full rounded-md border border-input bg-card px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="flex w-full rounded-md field px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       placeholder="Paste your prompt here... e.g. You are our official assistant. Act politely, answer from uploaded PDFs or these rules, and help customers book appointments."
                       value={promptText}
                       onChange={(e) => setPromptText(e.target.value)}
@@ -494,7 +495,7 @@ export default function KnowledgeBasePage() {
                       <div>
                         <p className="font-medium">{q.questionText}</p>
                         <p className="text-xs text-muted-foreground">
-                          {q.source} &bull; {q.reason}
+                          {humanize(q.source)}, {humanize(q.reason).toLowerCase()}
                           {q.topSimilarityScore !== null
                             ? ` • top score ${q.topSimilarityScore.toFixed(2)}`
                             : ''}
@@ -502,7 +503,7 @@ export default function KnowledgeBasePage() {
                       </div>
                       <div className="flex items-center gap-1.5">
                         <Badge variant={q.status === 'OPEN' ? 'warning' : 'secondary'}>
-                          {q.status}
+                          {humanize(q.status)}
                         </Badge>
                         {q.status === 'OPEN' && (
                           <Button
@@ -559,7 +560,7 @@ export default function KnowledgeBasePage() {
                       <button
                         key={faq.id}
                         type="button"
-                        className="rounded-md border bg-slate-50 px-2 py-1 text-left text-xs hover:bg-slate-100"
+                        className="rounded-md border bg-fill/8 px-2 py-1 text-left text-xs hover:bg-fill/12"
                         onClick={() => {
                           setBotQuestion(faq.question);
                           void runTestBot(faq.question);
@@ -584,7 +585,7 @@ export default function KnowledgeBasePage() {
               </form>
 
               {botError && (
-                <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                <div className="rounded-xl bg-destructive/10 px-3 py-2 text-xs text-destructive">
                   {botError}
                 </div>
               )}
@@ -595,7 +596,7 @@ export default function KnowledgeBasePage() {
                     {botResult.messages.map((msg, idx) => (
                       <div
                         key={idx}
-                        className="rounded-lg bg-emerald-50 p-3 text-sm text-slate-900 shadow-sm"
+                        className="rounded-lg bg-success/12 p-3 text-sm text-foreground shadow-sm"
                       >
                         {msg}
                       </div>
@@ -611,7 +612,7 @@ export default function KnowledgeBasePage() {
                   </div>
 
                   <div className="space-y-2 border-t pt-3">
-                    <p className="text-xs font-semibold uppercase text-muted-foreground">
+                    <p className="text-[0.8125rem] font-medium text-muted-foreground">
                       Sources Used ({botResult.sources.length})
                     </p>
                     {botResult.sources.length === 0 ? (
@@ -622,7 +623,7 @@ export default function KnowledgeBasePage() {
                       </p>
                     ) : (
                       botResult.sources.map((src) => (
-                        <div key={src.chunkId} className="rounded-md border bg-slate-50 p-2.5 text-xs">
+                        <div key={src.chunkId} className="rounded-md border bg-fill/8 p-2.5 text-xs">
                           <div className="flex items-center justify-between gap-2 font-medium">
                             <span className="truncate">{src.sourceName}</span>
                             <span className="font-mono text-[11px] text-primary">

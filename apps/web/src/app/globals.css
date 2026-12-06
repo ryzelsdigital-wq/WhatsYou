@@ -2,27 +2,250 @@
 @tailwind components;
 @tailwind utilities;
 
-:root {
-  --background: 210 20% 98%;
-  --foreground: 222 47% 11%;
-  --card: 0 0% 100%;
-  --card-foreground: 222 47% 11%;
-  --primary: 158 64% 32%;
-  --primary-foreground: 0 0% 100%;
-  --secondary: 210 40% 96%;
-  --secondary-foreground: 222 47% 11%;
-  --muted: 210 40% 96%;
-  --muted-foreground: 215 16% 47%;
-  --destructive: 0 84% 55%;
-  --destructive-foreground: 0 0% 100%;
-  --border: 214 32% 91%;
-  --input: 214 32% 91%;
-  --ring: 158 64% 32%;
-  --radius: 0.625rem;
+/* Ryzels design tokens. Apple system neutrals, one action color, glass surfaces. */
+@layer base {
+  :root {
+    --background: 240 11% 96%; /* #F5F5F7 */
+    --foreground: 240 3% 12%; /* #1D1D1F */
+    --card: 0 0% 100%;
+    --card-foreground: 240 3% 12%;
+    --primary: 211 100% 50%; /* Ryzels Blue #0A84FF-ish, tuned for light */
+    --primary-foreground: 0 0% 100%;
+    --secondary: 240 6% 92%;
+    --secondary-foreground: 240 3% 12%;
+    --muted: 240 6% 93%;
+    --muted-foreground: 240 3% 44%; /* #6E6E73 */
+    --destructive: 3 100% 59%; /* #FF3B30 */
+    --destructive-foreground: 0 0% 100%;
+    --success: 135 59% 49%; /* #34C759 */
+    --success-foreground: 0 0% 100%;
+    --warning: 35 100% 50%; /* #FF9500 */
+    --warning-foreground: 0 0% 100%;
+    --fill: 240 6% 47%; /* tertiary fill base, used at low alpha */
+    --border: 240 6% 20%;
+    --input: 240 6% 20%;
+    --ring: 211 100% 50%;
+    --radius: 0.875rem;
+
+    --glass-bg: 0 0% 100%;
+    --glass-alpha: 0.62;
+    --glass-strong-alpha: 0.8;
+    --glass-border: 0 0% 100%;
+    --glass-border-alpha: 0.7;
+    --glass-highlight: 0 0% 100%;
+    --glass-highlight-alpha: 0.9;
+    --hairline: 240 6% 20% / 0.1;
+    --shadow-tint: 230 25% 30%;
+
+    --aurora-1: 214 100% 72%;
+    --aurora-2: 250 90% 78%;
+    --aurora-3: 188 90% 74%;
+    --aurora-opacity: 0.55;
+
+    --bubble-in: 0 0% 100%;
+    --bubble-out: 211 100% 50%;
+    --bubble-out-fg: 0 0% 100%;
+    color-scheme: light;
+  }
+
+  .dark {
+    --background: 0 0% 0%;
+    --foreground: 240 11% 96%;
+    --card: 240 3% 11%; /* #1C1C1E */
+    --card-foreground: 240 11% 96%;
+    --primary: 210 100% 52%; /* #0A84FF */
+    --primary-foreground: 0 0% 100%;
+    --secondary: 240 3% 18%;
+    --secondary-foreground: 240 11% 96%;
+    --muted: 240 3% 16%;
+    --muted-foreground: 240 2% 60%; /* #98989D */
+    --destructive: 3 100% 61%; /* #FF453A */
+    --success: 135 64% 50%; /* #30D158 */
+    --warning: 36 100% 52%; /* #FF9F0A */
+    --fill: 240 4% 62%;
+    --border: 0 0% 100%;
+    --input: 0 0% 100%;
+    --ring: 210 100% 52%;
+
+    --glass-bg: 240 3% 12%;
+    --glass-alpha: 0.55;
+    --glass-strong-alpha: 0.78;
+    --glass-border: 0 0% 100%;
+    --glass-border-alpha: 0.1;
+    --glass-highlight: 0 0% 100%;
+    --glass-highlight-alpha: 0.12;
+    --hairline: 0 0% 100% / 0.09;
+    --shadow-tint: 0 0% 0%;
+
+    --aurora-1: 214 100% 45%;
+    --aurora-2: 255 80% 50%;
+    --aurora-3: 190 90% 40%;
+    --aurora-opacity: 0.32;
+
+    --bubble-in: 240 3% 18%;
+    --bubble-out: 210 100% 45%;
+    --bubble-out-fg: 0 0% 100%;
+    color-scheme: dark;
+  }
+
+  * {
+    border-color: hsl(var(--hairline));
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    background-color: hsl(var(--background));
+    color: hsl(var(--foreground));
+    font-feature-settings: 'cv11', 'ss01', 'calt' 1;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    letter-spacing: -0.006em;
+  }
+
+  ::selection {
+    background: hsl(var(--primary) / 0.22);
+  }
+
+  :focus-visible {
+    outline: 2px solid hsl(var(--ring) / 0.7);
+    outline-offset: 2px;
+  }
+
+  input[type='time']::-webkit-calendar-picker-indicator {
+    opacity: 0.5;
+  }
+  .dark input[type='time']::-webkit-calendar-picker-indicator {
+    filter: invert(1);
+  }
 }
 
-body {
-  background-color: hsl(var(--background));
-  color: hsl(var(--foreground));
-  font-feature-settings: "rlig" 1, "calt" 1;
+@layer components {
+  /* Ambient color field behind the glass, so blur has something to refract */
+  .ambient {
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    overflow: hidden;
+    pointer-events: none;
+    background: hsl(var(--background));
+  }
+  .ambient::before,
+  .ambient::after,
+  .ambient > span {
+    content: '';
+    position: absolute;
+    border-radius: 9999px;
+    filter: blur(90px);
+    opacity: var(--aurora-opacity);
+  }
+  .ambient::before {
+    width: 46vw;
+    height: 46vw;
+    left: -12vw;
+    top: -16vw;
+    background: hsl(var(--aurora-1));
+  }
+  .ambient::after {
+    width: 40vw;
+    height: 40vw;
+    right: -10vw;
+    top: 18vh;
+    background: hsl(var(--aurora-2));
+  }
+  .ambient > span {
+    width: 38vw;
+    height: 38vw;
+    left: 30vw;
+    bottom: -22vw;
+    background: hsl(var(--aurora-3));
+  }
+
+  .glass {
+    background: hsl(var(--glass-bg) / var(--glass-alpha));
+    -webkit-backdrop-filter: blur(28px) saturate(180%);
+    backdrop-filter: blur(28px) saturate(180%);
+    border: 1px solid hsl(var(--glass-border) / var(--glass-border-alpha));
+    box-shadow:
+      inset 0 1px 0 0 hsl(var(--glass-highlight) / var(--glass-highlight-alpha)),
+      0 1px 2px hsl(0 0% 0% / 0.04),
+      0 12px 32px -12px hsl(var(--shadow-tint) / 0.22);
+  }
+  .glass-strong {
+    background: hsl(var(--glass-bg) / var(--glass-strong-alpha));
+    -webkit-backdrop-filter: blur(40px) saturate(190%);
+    backdrop-filter: blur(40px) saturate(190%);
+    border: 1px solid hsl(var(--glass-border) / var(--glass-border-alpha));
+    box-shadow:
+      inset 0 1px 0 0 hsl(var(--glass-highlight) / var(--glass-highlight-alpha)),
+      0 2px 6px hsl(0 0% 0% / 0.05),
+      0 28px 64px -24px hsl(var(--shadow-tint) / 0.35);
+  }
+
+  /* Recessed input field (Apple filled style) */
+  .field {
+    background: hsl(var(--fill) / 0.12);
+    border: 1px solid transparent;
+    transition:
+      background-color 150ms,
+      box-shadow 150ms,
+      border-color 150ms;
+  }
+  .field:hover {
+    background: hsl(var(--fill) / 0.16);
+  }
+  .field:focus,
+  .field:focus-within {
+    outline: none;
+    background: hsl(var(--card));
+    border-color: hsl(var(--primary) / 0.55);
+    box-shadow: 0 0 0 4px hsl(var(--primary) / 0.14);
+  }
+
+  .hairline-b {
+    border-bottom: 1px solid hsl(var(--hairline));
+  }
+
+  .scroll-soft {
+    scrollbar-width: thin;
+    scrollbar-color: hsl(var(--fill) / 0.35) transparent;
+  }
+  .scroll-soft::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  .scroll-soft::-webkit-scrollbar-thumb {
+    background: hsl(var(--fill) / 0.3);
+    border-radius: 9999px;
+    border: 2px solid transparent;
+    background-clip: padding-box;
+  }
+
+  .large-title {
+    font-family: theme('fontFamily.display');
+    font-size: 2rem;
+    line-height: 1.15;
+    font-weight: 700;
+    letter-spacing: -0.026em;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .glass,
+  .glass-strong {
+    background: hsl(var(--card));
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }

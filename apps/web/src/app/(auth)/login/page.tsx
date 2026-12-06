@@ -3,10 +3,11 @@
 import { FormEvent, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { AuthUserDto } from '@replymate/shared';
-import { Check, Copy, MessageSquareCode, ShieldCheck } from 'lucide-react';
+import { Check, Copy, Loader2 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { LogoMark } from '@/components/brand/logo';
+import { Notice } from '@/components/ui/notice';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { ApiError, apiFetch } from '@/lib/api-client';
@@ -92,41 +93,36 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-8">
-      <Card className="w-full max-w-md">
-        <CardHeader className="space-y-2 text-center">
-          <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-primary/10 text-primary">
-            {step === 'credentials' ? (
-              <MessageSquareCode className="h-6 w-6" />
-            ) : (
-              <ShieldCheck className="h-6 w-6" />
-            )}
-          </div>
-          <CardTitle className="text-2xl">
+    <main className="flex min-h-screen items-center justify-center px-4 py-10">
+      <div className="w-full max-w-[25rem] animate-sheet-in">
+        <div className="mb-7 flex flex-col items-center text-center">
+          <LogoMark size={60} />
+          <h1 className="mt-5 font-display text-[1.75rem] font-bold tracking-[-0.025em]">
             {step === 'credentials'
-              ? 'Sign in to ReplyMate'
+              ? 'Sign in to Ryzels'
               : authMethod === 'TOTP_SETUP'
-                ? 'Set Up Authenticator App'
-                : 'Authenticator Verification'}
-          </CardTitle>
-          <CardDescription>
+                ? 'Protect your account'
+                : 'Enter your code'}
+          </h1>
+          <p className="mt-1.5 max-w-[30ch] text-[0.9375rem] text-muted-foreground">
             {step === 'credentials'
-              ? 'AI-powered WhatsApp customer service & sales agent'
+              ? 'Your AI assistant for WhatsApp.'
               : authMethod === 'TOTP_SETUP'
-                ? `First-time 2FA setup for ${email}`
-                : 'Enter the live 6-digit code from your Authenticator app'}
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
+                ? 'Scan this code with an authenticator app, then enter the 6-digit code it shows.'
+                : 'Open your authenticator app and enter the 6-digit code for Ryzels.'}
+          </p>
+        </div>
+
+        <div className="glass-strong rounded-3xl p-6 sm:p-7">
           {error && (
-            <div className="mb-4 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+            <Notice tone="error" className="mb-4">
               {error}
-            </div>
+            </Notice>
           )}
           {info && (
-            <div className="mb-4 rounded-md border border-primary/30 bg-primary/10 px-3 py-2 text-sm text-primary">
+            <Notice tone="info" className="mb-4">
               {info}
-            </div>
+            </Notice>
           )}
 
           {step === 'credentials' ? (
@@ -154,87 +150,74 @@ export default function LoginPage() {
                   onChange={(e) => setPassword(e.target.value)}
                 />
               </div>
-              <Button type="submit" className="w-full" disabled={loading}>
-                {loading ? 'Verifying...' : 'Continue'}
+              <Button type="submit" size="lg" className="mt-2 w-full" disabled={loading}>
+                {loading ? <Loader2 className="animate-spin" /> : null}
+                {loading ? 'Signing in' : 'Continue'}
               </Button>
             </form>
           ) : (
-            <form onSubmit={handleVerifyOtp} className="space-y-4">
+            <form onSubmit={handleVerifyOtp} className="space-y-5">
               {authMethod === 'TOTP_SETUP' && totpSetup && (
-                <div className="space-y-3 rounded-lg border bg-white p-3">
-                  <div className="flex justify-center">
-                    <QRCodeSVG value={totpSetup.otpauthUrl} size={170} level="M" marginSize={3} />
+                <div className="space-y-3">
+                  <div className="mx-auto w-fit rounded-2xl bg-white p-3 shadow-[0_8px_24px_-12px_hsl(0_0%_0%/0.35)]">
+                    <QRCodeSVG value={totpSetup.otpauthUrl} size={176} level="M" marginSize={1} />
                   </div>
-                  <div className="space-y-1">
-                    <Label className="text-xs">Manual Setup Key</Label>
-                    <div className="flex items-center gap-1.5">
-                      <code className="flex-1 break-all rounded border bg-slate-50 px-2 py-1 font-mono text-[11px]">
-                        {totpSetup.secret}
-                      </code>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => void copyText(totpSetup.secret, 'key')}
-                      >
-                        {copiedField === 'key' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                      </Button>
+                  <div className="flex items-center gap-2 rounded-xl bg-fill/10 py-1.5 pl-3 pr-1.5">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[0.75rem] text-muted-foreground">Can't scan? Enter this key</p>
+                      <code className="block truncate font-mono text-[0.8125rem]">{totpSetup.secret}</code>
                     </div>
-                  </div>
-                  <div className="space-y-1">
-                    <Label className="text-xs">Authenticator Link (`otpauth://`)</Label>
-                    <div className="flex items-center gap-1.5">
-                      <code className="flex-1 truncate rounded border bg-slate-50 px-2 py-1 font-mono text-[11px]">
-                        {totpSetup.otpauthUrl}
-                      </code>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => void copyText(totpSetup.otpauthUrl, 'uri')}
-                      >
-                        {copiedField === 'uri' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                      </Button>
-                    </div>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => void copyText(totpSetup.secret, 'key')}
+                    >
+                      {copiedField === 'key' ? <Check /> : <Copy />}
+                      {copiedField === 'key' ? 'Copied' : 'Copy'}
+                    </Button>
                   </div>
                 </div>
               )}
 
               <div className="space-y-1.5">
-                <Label htmlFor="otp">6-digit Authenticator code</Label>
+                <Label htmlFor="otp" className="sr-only">
+                  6-digit code
+                </Label>
                 <Input
                   id="otp"
                   type="text"
                   inputMode="numeric"
+                  autoComplete="one-time-code"
                   maxLength={6}
                   required
+                  autoFocus
                   placeholder="000000"
-                  className="text-center text-lg tracking-widest"
+                  className="h-14 text-center font-display text-[1.75rem] font-semibold tracking-[0.5em] tabular-nums"
                   value={otpCode}
                   onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                 />
               </div>
-              <Button type="submit" className="w-full" disabled={loading || otpCode.length !== 6}>
-                {loading ? 'Signing in...' : 'Verify & Sign In'}
+              <Button type="submit" size="lg" className="w-full" disabled={loading || otpCode.length !== 6}>
+                {loading ? <Loader2 className="animate-spin" /> : null}
+                {loading ? 'Verifying' : 'Verify and sign in'}
               </Button>
-              <div className="flex items-center justify-between text-xs">
-                <button
-                  type="button"
-                  className="text-muted-foreground hover:text-foreground"
-                  onClick={() => {
-                    setStep('credentials');
-                    setOtpCode('');
-                    setTotpSetup(null);
-                    setError(null);
-                  }}
-                >
-                  Back to password
-                </button>
-              </div>
+              <button
+                type="button"
+                className="mx-auto block text-[0.875rem] text-primary hover:underline"
+                onClick={() => {
+                  setStep('credentials');
+                  setOtpCode('');
+                  setTotpSetup(null);
+                  setError(null);
+                }}
+              >
+                Use a different account
+              </button>
             </form>
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </div>
     </main>
   );
 }

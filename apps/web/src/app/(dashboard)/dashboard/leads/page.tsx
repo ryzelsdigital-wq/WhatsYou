@@ -29,6 +29,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { ApiError, apiFetch } from '@/lib/api-client';
+import { humanize } from '@/lib/labels';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000/api/v1';
 
@@ -260,7 +261,7 @@ export default function LeadsCrmPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Sales Leads CRM</h1>
+          <h1 className="large-title">Leads</h1>
           <p className="text-sm text-muted-foreground">
             Automatically extracted from WhatsApp chats ({total} total leads).
           </p>
@@ -293,12 +294,12 @@ export default function LeadsCrmPage() {
       </div>
 
       {error && (
-        <div className="rounded-md border border-destructive/30 bg-destructive/10 px-4 py-2 text-sm text-destructive">
+        <div className="rounded-xl bg-destructive/10 px-4 py-2 text-sm text-destructive">
           {error}
         </div>
       )}
       {notice && (
-        <div className="rounded-md border border-primary/30 bg-primary/10 px-4 py-2 text-sm text-primary">
+        <div className="rounded-xl bg-primary/10 px-4 py-2 text-sm text-primary">
           {notice}
         </div>
       )}
@@ -312,11 +313,11 @@ export default function LeadsCrmPage() {
             {exportsList.slice(0, 5).map((job) => (
               <div
                 key={job.id}
-                className="flex items-center gap-2 rounded-md border bg-slate-50 px-3 py-1.5 text-xs"
+                className="flex items-center gap-2 rounded-md border bg-fill/8 px-3 py-1.5 text-xs"
               >
                 <Badge variant="outline">{job.format}</Badge>
                 <span>
-                  {job.status}
+                  {humanize(job.status)}
                   {job.rowCount !== null ? ` (${job.rowCount} rows)` : ''}
                 </span>
                 {job.status === 'COMPLETED' ? (
@@ -341,7 +342,7 @@ export default function LeadsCrmPage() {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <CardTitle className="flex items-center gap-2 text-base">
-                  <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
+                  <FileSpreadsheet className="h-4 w-4 text-success" />
                   Google Sheets Sync
                 </CardTitle>
                 <CardDescription>
@@ -405,7 +406,7 @@ export default function LeadsCrmPage() {
             </form>
             {(sheets.lastSyncAt || sheets.lastSyncError) && (
               <p className="mt-2 text-xs text-muted-foreground">
-                Status: {sheets.lastSyncStatus}
+                Status: {humanize(sheets.lastSyncStatus)}
                 {sheets.lastSyncAt ? ` • Last synced ${new Date(sheets.lastSyncAt).toLocaleString()}` : ''}
                 {sheets.lastSyncError ? ` • Error: ${sheets.lastSyncError}` : ''}
               </p>
@@ -428,7 +429,7 @@ export default function LeadsCrmPage() {
                 />
               </div>
               <select
-                className="h-9 rounded-md border border-input bg-card px-2.5 text-sm"
+                className="h-9 rounded-md field px-2.5 text-sm"
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
               >
@@ -440,7 +441,7 @@ export default function LeadsCrmPage() {
                 ))}
               </select>
               <select
-                className="h-9 rounded-md border border-input bg-card px-2.5 text-sm"
+                className="h-9 rounded-md field px-2.5 text-sm"
                 value={scoreFilter}
                 onChange={(e) => setScoreFilter(e.target.value)}
               >
@@ -463,7 +464,7 @@ export default function LeadsCrmPage() {
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-sm">
-                  <thead className="border-b text-xs uppercase text-muted-foreground">
+                  <thead className="border-b text-[0.8125rem] text-muted-foreground">
                     <tr>
                       <th className="pb-2.5 pr-3">Customer</th>
                       <th className="pb-2.5 pr-3">Interest / City</th>
@@ -477,7 +478,7 @@ export default function LeadsCrmPage() {
                       <tr
                         key={lead.id}
                         onClick={() => void selectLead(lead.id)}
-                        className={`cursor-pointer hover:bg-slate-50 ${
+                        className={`cursor-pointer hover:bg-fill/8 ${
                           selectedLead?.id === lead.id ? 'bg-primary/5' : ''
                         }`}
                       >
@@ -490,10 +491,10 @@ export default function LeadsCrmPage() {
                           <div className="text-muted-foreground">{lead.city || ''}</div>
                         </td>
                         <td className="py-2.5 pr-3">
-                          <Badge variant="outline">{lead.status}</Badge>
+                          <Badge variant="secondary">{humanize(lead.status)}</Badge>
                         </td>
                         <td className="py-2.5 pr-3">
-                          <Badge variant={SCORE_VARIANT[lead.score]}>{lead.score}</Badge>
+                          <Badge variant={SCORE_VARIANT[lead.score]}>{humanize(lead.score)}</Badge>
                         </td>
                         <td className="py-2.5 text-xs text-muted-foreground">
                           {lead.lastMessageAt
@@ -538,7 +539,7 @@ export default function LeadsCrmPage() {
                 </div>
               </div>
               {selectedLead.summary && (
-                <p className="mt-2 rounded bg-slate-50 p-2 text-xs text-slate-700">
+                <p className="mt-2 rounded bg-fill/8 p-2 text-xs text-foreground">
                   {selectedLead.summary}
                 </p>
               )}
@@ -599,7 +600,7 @@ export default function LeadsCrmPage() {
                   <div className="space-y-1">
                     <Label className="text-xs">Status</Label>
                     <select
-                      className="flex h-9 w-full rounded-md border border-input bg-card px-2.5 text-sm"
+                      className="flex h-9 w-full rounded-md field px-2.5 text-sm"
                       value={editForm.status}
                       onChange={(e) =>
                         setEditForm({ ...editForm, status: e.target.value as LeadStatusType })
@@ -615,7 +616,7 @@ export default function LeadsCrmPage() {
                   <div className="space-y-1">
                     <Label className="text-xs">Score</Label>
                     <select
-                      className="flex h-9 w-full rounded-md border border-input bg-card px-2.5 text-sm"
+                      className="flex h-9 w-full rounded-md field px-2.5 text-sm"
                       value={editForm.score}
                       onChange={(e) =>
                         setEditForm({ ...editForm, score: e.target.value as LeadScoreType })
@@ -634,7 +635,7 @@ export default function LeadsCrmPage() {
                   <Label className="text-xs">Owner Notes</Label>
                   <textarea
                     rows={2}
-                    className="w-full rounded-md border border-input bg-card px-3 py-2 text-xs"
+                    className="w-full rounded-md field px-3 py-2 text-xs"
                     value={editForm.notes}
                     onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })}
                   />
@@ -647,7 +648,7 @@ export default function LeadsCrmPage() {
 
               {selectedLead.activities.length > 0 && (
                 <div className="space-y-1.5 border-t pt-3">
-                  <p className="text-xs font-semibold uppercase text-muted-foreground">Activity</p>
+                  <p className="text-[0.8125rem] font-medium text-muted-foreground">Activity</p>
                   <div className="max-h-36 space-y-1.5 overflow-y-auto text-xs">
                     {selectedLead.activities.map((a) => (
                       <div key={a.id} className="flex justify-between text-muted-foreground">

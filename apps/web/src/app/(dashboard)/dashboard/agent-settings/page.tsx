@@ -1,17 +1,33 @@
 'use client';
 
-import { FormEvent, useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   WEEK_DAY_KEYS,
   type BusinessHoursMap,
   type TestAiKeyResultDto,
   type WeekDayKey,
 } from '@replymate/shared';
+import {
+  BellRing,
+  Briefcase,
+  ChevronDown,
+  Clock,
+  KeyRound,
+  Loader2,
+  MessageCircleHeart,
+  Smile,
+  Sparkles,
+  Target,
+} from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
+import { Input, Select, Textarea } from '@/components/ui/input';
+import { IconTile, ListGroup, ListRow } from '@/components/ui/list';
+import { Notice } from '@/components/ui/notice';
+import { PageHeader } from '@/components/ui/page-header';
+import { Segmented } from '@/components/ui/segmented';
+import { Switch } from '@/components/ui/switch';
 import { ApiError, apiFetch } from '@/lib/api-client';
+import { cn } from '@/lib/utils';
 
 interface AiSettingsState {
   provider: 'OPENAI' | 'GEMINI' | 'ANTHROPIC';
@@ -51,14 +67,14 @@ const DEFAULT_SCHEDULE: Record<WeekDayKey, { enabled: boolean; open: string; clo
   sun: { enabled: false, open: '09:00', close: '18:00' },
 };
 
-const DAY_LABELS: Record<WeekDayKey, string> = {
-  mon: 'Monday',
-  tue: 'Tuesday',
-  wed: 'Wednesday',
-  thu: 'Thursday',
-  fri: 'Friday',
-  sat: 'Saturday',
-  sun: 'Sunday',
+const DAY_SHORT: Record<WeekDayKey, string> = {
+  mon: 'Mon',
+  tue: 'Tue',
+  wed: 'Wed',
+  thu: 'Thu',
+  fri: 'Fri',
+  sat: 'Sat',
+  sun: 'Sun',
 };
 
 const DEFAULT_MODELS: Record<AiSettingsState['provider'], string> = {
@@ -67,22 +83,113 @@ const DEFAULT_MODELS: Record<AiSettingsState['provider'], string> = {
   ANTHROPIC: 'claude-3-5-haiku-latest',
 };
 
+// Plain-language presets mapped to the prompt values the backend uses
+const TONES = {
+  warm: { label: 'Warm', value: 'warm, polite, and helpful', sample: 'Happy to help! What are you looking for today?' },
+  professional: { label: 'Professional', value: 'professional, concise, and courteous', sample: 'Thank you for reaching out. How may I assist you?' },
+  upbeat: { label: 'Upbeat', value: 'upbeat, friendly, and enthusiastic', sample: "Great to hear from you! Let's find exactly what you need." },
+} as const;
+type ToneKey = keyof typeof TONES | 'custom';
+
+const EMOJI = {
+  none: { label: 'None', value: 'never use emojis' },
+  some: { label: 'A few', value: 'sparingly (max 1-2 per reply)' },
+  lots: { label: 'Lots', value: 'freely, where they feel natural' },
+} as const;
+type EmojiKey = keyof typeof EMOJI | 'custom';
+
+const TIMEZONES = [
+  'Asia/Karachi',
+  'Asia/Dubai',
+  'Asia/Riyadh',
+  'Asia/Kolkata',
+  'Asia/Dhaka',
+  'Asia/Singapore',
+  'Europe/London',
+  'Europe/Berlin',
+  'America/New_York',
+  'America/Chicago',
+  'America/Los_Angeles',
+  'Australia/Sydney',
+  'UTC',
+];
+
+function toneKey(v: string): ToneKey {
+  return (Object.keys(TONES) as Array<keyof typeof TONES>).find((k) => TONES[k].value === v) ?? 'custom';
+}
+function emojiKey(v: string): EmojiKey {
+  return (Object.keys(EMOJI) as Array<keyof typeof EMOJI>).find((k) => EMOJI[k].value === v) ?? 'custom';
+}
+
+/** Live WhatsApp-style preview of how the assistant introduces itself. */
+function ChatPreview({ s }: { s: AiSettingsState }) {
+  const tk = toneKey(s.tone);
+  const sample = tk === 'custom' ? 'How can I help you today?' : TONES[tk].sample;
+  const emoji = emojiKey(s.emojiPolicy) === 'none' ? '' : emojiKey(s.emojiPolicy) === 'lots' ? ' 👋✨' : ' 👋';
+  const name = s.agentName.trim() || 'Assistant';
+  const bubbleIn = 'self-start rounded-[1.1rem] rounded-bl-[0.35rem] bg-[hsl(var(--bubble-in))] px-3 py-1.5 shadow-bubble';
+  const bubbleOut =
+    'self-end rounded-[1.1rem] rounded-br-[0.35rem] bg-[hsl(var(--bubble-out))] px-3 py-1.5 text-white shadow-bubble';
+  return (
+    <div className="glass-strong mx-auto w-full max-w-[20rem] overflow-hidden rounded-[2.25rem] p-2">
+      <div className="overflow-hidden rounded-[1.85rem] bg-[hsl(var(--background)/0.55)]">
+        <div className="flex items-center gap-2.5 border-b border-[hsl(var(--hairline))] px-4 py-3">
+          <div className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-[#6E6CF7] to-[#0A84FF] text-white">
+            <Sparkles className="h-4 w-4" />
+          </div>
+          <div className="min-w-0">
+            <p className="truncate text-[0.875rem] font-semibold leading-tight">{name}</p>
+            <p className="text-[0.6875rem] text-success">{s.autoReplyEnabled ? 'online' : 'paused'}</p>
+          </div>
+        </div>
+        <div className="flex min-h-[20rem] flex-col gap-1.5 px-3 py-4 text-[0.8125rem] leading-snug">
+          <span className={bubbleIn}>Hi, do you deliver to my area?</span>
+          <span className={cn(bubbleOut, 'max-w-[85%]')}>
+            Hi! I&apos;m {name}{emoji} {sample}
+          </span>
+          <span className={cn(bubbleIn, 'mt-2')}>Are you a real person?</span>
+          <span className={cn(bubbleOut, 'max-w-[85%]')}>{s.botDisclosureLine || 'I am an AI assistant.'}</span>
+          <span className={cn(bubbleIn, 'mt-2')}>Can you give me a special discount?</span>
+          <span className={cn(bubbleOut, 'max-w-[85%] opacity-95')}>{s.fallbackMessage}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function AgentSettingsPage() {
   const [settings, setSettings] = useState<AiSettingsState | null>(null);
+  const [saved, setSaved] = useState<AiSettingsState | null>(null);
   const [apiKeyInput, setApiKeyInput] = useState('');
+  const [replacingKey, setReplacingKey] = useState(false);
   const [saving, setSaving] = useState(false);
   const [testingKey, setTestingKey] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [customTone, setCustomTone] = useState(false);
 
   useEffect(() => {
     apiFetch<AiSettingsState>('/knowledge-base/ai-settings')
-      .then(setSettings)
-      .catch((err) => setError(err instanceof ApiError ? err.message : 'Failed to load settings.'));
+      .then((s) => {
+        setSettings(s);
+        setSaved(s);
+        setCustomTone(toneKey(s.tone) === 'custom');
+      })
+      .catch((err) => setError(err instanceof ApiError ? err.message : 'Could not load your assistant settings.'));
   }, []);
 
-  async function handleSave(e: FormEvent) {
-    e.preventDefault();
+  const dirty = useMemo(
+    () => Boolean(settings && saved && (JSON.stringify(settings) !== JSON.stringify(saved) || apiKeyInput.trim())),
+    [settings, saved, apiKeyInput],
+  );
+
+  function set<K extends keyof AiSettingsState>(key: K, value: AiSettingsState[K]) {
+    setSettings((prev) => (prev ? { ...prev, [key]: value } : prev));
+    setMessage(null);
+  }
+
+  async function handleSave() {
     if (!settings) return;
     setSaving(true);
     setError(null);
@@ -118,16 +225,19 @@ export default function AgentSettingsPage() {
         }),
       });
       setSettings(updated);
+      setSaved(updated);
       setApiKeyInput('');
-      setMessage('Agent settings saved (API key encrypted with AES-256-GCM at rest).');
+      setReplacingKey(false);
+      setMessage('Saved. Your assistant uses the new settings from the next message.');
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to save settings.');
+      setError(err instanceof ApiError ? err.message : 'Could not save your changes.');
     } finally {
       setSaving(false);
     }
   }
 
   async function handleClearApiKey() {
+    if (!window.confirm('Remove your saved API key? The assistant will stop replying until a key is added again.')) return;
     setSaving(true);
     setError(null);
     setMessage(null);
@@ -137,10 +247,11 @@ export default function AgentSettingsPage() {
         body: JSON.stringify({ clearApiKey: true }),
       });
       setSettings(updated);
+      setSaved(updated);
       setApiKeyInput('');
-      setMessage('Saved API key removed; switched back to platform key.');
+      setMessage('API key removed.');
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to clear API key.');
+      setError(err instanceof ApiError ? err.message : 'Could not remove the API key.');
     } finally {
       setSaving(false);
     }
@@ -162,383 +273,479 @@ export default function AgentSettingsPage() {
       });
       setMessage(res.message);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'API key verification failed.');
+      setError(err instanceof ApiError ? err.message : 'That key did not work. Check it and try again.');
     } finally {
       setTestingKey(false);
     }
   }
 
   if (!settings) {
-    return <p className="text-sm text-muted-foreground">{error ?? 'Loading AI settings...'}</p>;
+    return error ? (
+      <Notice tone="error">{error}</Notice>
+    ) : (
+      <div className="space-y-4" aria-busy="true">
+        <div className="h-9 w-56 animate-pulse rounded-xl bg-fill/12" />
+        <div className="h-64 animate-pulse rounded-3xl bg-fill/10" />
+      </div>
+    );
   }
 
+  const tk: ToneKey = customTone ? 'custom' : toneKey(settings.tone);
+  const ek = emojiKey(settings.emojiPolicy);
+  const schedule = settings.businessHoursJson ?? DEFAULT_SCHEDULE;
+  const providerName = settings.provider === 'GEMINI' ? 'Gemini' : settings.provider === 'ANTHROPIC' ? 'Claude' : 'OpenAI';
+  const zones = TIMEZONES.includes(settings.timezone) ? TIMEZONES : [settings.timezone, ...TIMEZONES];
+
   return (
-    <div className="max-w-2xl space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">Agent & LLM Settings</h1>
-        <p className="text-sm text-muted-foreground">
-          Choose your LLM provider (OpenAI, Gemini, or Anthropic) and optionally bring your own encrypted API key.
-        </p>
-      </div>
+    <div className="pb-28">
+      <PageHeader
+        title="Assistant"
+        description="Decide how your assistant sounds and what it should know. Changes apply to the next message it sends."
+      />
 
-      {message && (
-        <div className="rounded-md border border-primary/30 bg-primary/10 px-4 py-2 text-sm text-primary">
-          {message}
-        </div>
-      )}
-      {error && (
-        <div className="rounded-md border border-destructive/30 bg-destructive/10 px-4 py-2 text-sm text-destructive">
-          {error}
-        </div>
-      )}
+      <div className="grid gap-8 xl:grid-cols-[minmax(0,1fr)_20rem]">
+        <div className="space-y-7">
+          {message && <Notice tone="success">{message}</Notice>}
+          {error && <Notice tone="error">{error}</Notice>}
 
-      <Card>
-        <CardHeader>
-          <CardTitle>LLM Provider & Persona</CardTitle>
-          <CardDescription>
-            Used by both Knowledge Base indexing/Test Bot and live WhatsApp replies.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={handleSave} className="space-y-4">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label>LLM Provider</Label>
-                <select
-                  className="flex h-9 w-full rounded-md border border-input bg-card px-3 text-sm"
-                  value={settings.provider}
-                  onChange={(e) => {
-                    const provider = e.target.value as AiSettingsState['provider'];
-                    setSettings({
-                      ...settings,
-                      provider,
-                      chatModel: DEFAULT_MODELS[provider],
-                    });
-                  }}
-                >
-                  <option value="OPENAI">OpenAI</option>
-                  <option value="GEMINI">Google Gemini</option>
-                  <option value="ANTHROPIC">Anthropic Claude</option>
-                </select>
-              </div>
-              <div className="space-y-1.5">
-                <Label>Chat Model</Label>
-                <Input
-                  value={settings.chatModel}
-                  onChange={(e) => setSettings({ ...settings, chatModel: e.target.value })}
-                />
-              </div>
+          {/* Master switch */}
+          <div className="glass flex items-center gap-4 rounded-2xl px-4 py-4">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[0.9rem] bg-gradient-to-br from-[#6E6CF7] via-[#0A84FF] to-[#3FD0F2] text-white shadow-[inset_0_1px_0_hsl(0_0%_100%/0.35)]">
+              <Sparkles className="h-5 w-5" />
             </div>
-
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <Label>
-                  Your API Key{' '}
-                  {settings.hasApiKey && settings.apiKeyLast4
-                    ? `(saved: ••••${settings.apiKeyLast4})`
-                    : '(stored encrypted with AES-256-GCM)'}
-                </Label>
-                {settings.hasApiKey && (
-                  <button
-                    type="button"
-                    disabled={saving}
-                    onClick={() => void handleClearApiKey()}
-                    className="text-xs font-medium text-destructive hover:underline"
-                  >
-                    Remove saved key
-                  </button>
-                )}
-              </div>
-              <div className="flex gap-2">
-                <Input
-                  type="password"
-                  placeholder={
-                    settings.hasApiKey
-                      ? 'Leave blank to keep existing key'
-                      : 'Paste your OpenAI / Gemini / Anthropic API key...'
-                  }
-                  value={apiKeyInput}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setApiKeyInput(val);
-                    if (val.trim() && !settings.useOwnApiKey) {
-                      setSettings({ ...settings, useOwnApiKey: true });
-                    }
-                  }}
-                />
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={testingKey || (!apiKeyInput.trim() && !settings.hasApiKey)}
-                  onClick={() => void handleTestApiKey()}
-                >
-                  {testingKey ? 'Testing...' : 'Test Key'}
-                </Button>
-              </div>
-              {settings.provider === 'ANTHROPIC' && (
-                <p className="text-xs text-amber-700">
-                  Anthropic handles chat replies only. Choose OpenAI or Google Gemini if your workspace provides its own key for Knowledge Base search and voice notes.
-                </p>
-              )}
+            <div className="min-w-0 flex-1">
+              <p className="text-[1rem] font-semibold">Reply to customers automatically</p>
+              <p className="text-[0.8125rem] text-muted-foreground">
+                {settings.autoReplyEnabled
+                  ? `${settings.agentName || 'Your assistant'} answers new WhatsApp messages for you.`
+                  : 'Paused. New messages wait in your Inbox.'}
+              </p>
             </div>
+            <Switch
+              aria-label="Reply to customers automatically"
+              checked={settings.autoReplyEnabled}
+              onCheckedChange={(v) => set('autoReplyEnabled', v)}
+            />
+          </div>
 
-            <label className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={settings.useOwnApiKey}
-                onChange={(e) => setSettings({ ...settings, useOwnApiKey: e.target.checked })}
-              />
-              Use my own API key (uncheck only if using platform default)
-            </label>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label>Agent Name</Label>
-                <Input
-                  value={settings.agentName}
-                  onChange={(e) => setSettings({ ...settings, agentName: e.target.value })}
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label>Tone</Label>
-                <Input
-                  value={settings.tone}
-                  onChange={(e) => setSettings({ ...settings, tone: e.target.value })}
-                />
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <Label>Primary Sales/Support Goal</Label>
+          <ListGroup title="Identity">
+            <ListRow label="Name" description="What it calls itself in chats." icon={<IconTile icon={Smile} tone="indigo" />}>
               <Input
+                aria-label="Assistant name"
+                className="w-44 text-right sm:w-56"
+                value={settings.agentName}
+                onChange={(e) => set('agentName', e.target.value)}
+              />
+            </ListRow>
+            <ListRow
+              stacked
+              label="Main goal"
+              description="What should every conversation work towards?"
+              icon={<IconTile icon={Target} tone="pink" />}
+            >
+              <Textarea
+                rows={2}
+                aria-label="Main goal"
+                placeholder="e.g. Help customers choose the right paint and place an order"
                 value={settings.primaryGoal}
-                onChange={(e) => setSettings({ ...settings, primaryGoal: e.target.value })}
+                onChange={(e) => set('primaryGoal', e.target.value)}
               />
-            </div>
+            </ListRow>
+          </ListGroup>
 
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label>Emoji Policy</Label>
-                <Input
-                  value={settings.emojiPolicy}
-                  onChange={(e) => setSettings({ ...settings, emojiPolicy: e.target.value })}
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label>Discount Rules</Label>
-                <Input
-                  value={settings.discountRules}
-                  onChange={(e) => setSettings({ ...settings, discountRules: e.target.value })}
-                />
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <Label>Bot Disclosure Line (when asked if AI)</Label>
-              <Input
-                value={settings.botDisclosureLine}
-                onChange={(e) => setSettings({ ...settings, botDisclosureLine: e.target.value })}
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <Label>Closing / Next Step Instructions</Label>
-              <Input
-                value={settings.closingInstructions}
-                onChange={(e) => setSettings({ ...settings, closingInstructions: e.target.value })}
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <Label>Location & Contact Info</Label>
-              <Input
-                placeholder="e.g. Shop 14, Liberty Market Lahore • 0300-1234567"
-                value={settings.contactInfo ?? ''}
-                onChange={(e) => setSettings({ ...settings, contactInfo: e.target.value })}
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <Label>Extra Owner Instructions (optional)</Label>
-              <textarea
-                rows={3}
-                className="w-full rounded-md border border-input bg-card px-3 py-2 text-sm"
-                placeholder="Special rules, delivery times, warranty notes..."
-                value={settings.customInstructions ?? ''}
-                onChange={(e) => setSettings({ ...settings, customInstructions: e.target.value })}
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <Label>Fallback Message (when knowledge is missing)</Label>
-              <Input
-                value={settings.fallbackMessage}
-                onChange={(e) => setSettings({ ...settings, fallbackMessage: e.target.value })}
-              />
-            </div>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label>Min Retrieval Similarity (0–1)</Label>
-                <Input
-                  type="number"
-                  step="0.05"
-                  min={0}
-                  max={1}
-                  value={settings.similarityThreshold}
-                  onChange={(e) =>
-                    setSettings({ ...settings, similarityThreshold: Number(e.target.value) })
-                  }
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label>Min Confidence Threshold (0–1)</Label>
-                <Input
-                  type="number"
-                  step="0.05"
-                  min={0}
-                  max={1}
-                  value={settings.minConfidenceThreshold}
-                  onChange={(e) =>
-                    setSettings({ ...settings, minConfidenceThreshold: Number(e.target.value) })
-                  }
-                />
-              </div>
-            </div>
-
-            <div className="space-y-4 border-t pt-4">
-              <h3 className="text-sm font-semibold">WhatsApp Auto-Reply, Handoff Alerts & Business Hours</h3>
-
-              <label className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={settings.autoReplyEnabled}
-                  onChange={(e) => setSettings({ ...settings, autoReplyEnabled: e.target.checked })}
-                />
-                Enable automated AI replies on incoming WhatsApp messages
-              </label>
-
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="space-y-1.5">
-                  <Label>Owner Alert WhatsApp Phone (for handoffs & summaries)</Label>
-                  <Input
-                    placeholder="e.g. +923001234567"
-                    value={settings.ownerAlertPhone ?? ''}
-                    onChange={(e) => setSettings({ ...settings, ownerAlertPhone: e.target.value })}
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label>Timezone (IANA)</Label>
-                  <Input
-                    placeholder="e.g. Asia/Karachi or UTC"
-                    value={settings.timezone}
-                    onChange={(e) => setSettings({ ...settings, timezone: e.target.value })}
-                  />
-                </div>
-              </div>
-
-              <div className="grid items-center gap-4 sm:grid-cols-2">
-                <label className="flex items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={settings.dailySummaryEnabled}
-                    onChange={(e) =>
-                      setSettings({ ...settings, dailySummaryEnabled: e.target.checked })
+          <ListGroup title="Personality">
+            <ListRow stacked label="Tone of voice" icon={<IconTile icon={MessageCircleHeart} tone="orange" />}>
+              <div className="space-y-2.5">
+                <Segmented
+                  aria-label="Tone of voice"
+                  className="w-full sm:w-auto"
+                  value={tk}
+                  onChange={(v) => {
+                    if (v === 'custom') {
+                      setCustomTone(true);
+                    } else {
+                      setCustomTone(false);
+                      set('tone', TONES[v].value);
                     }
+                  }}
+                  options={[
+                    { value: 'warm', label: 'Warm' },
+                    { value: 'professional', label: 'Professional' },
+                    { value: 'upbeat', label: 'Upbeat' },
+                    { value: 'custom', label: 'Custom' },
+                  ]}
+                />
+                {tk === 'custom' && (
+                  <Input
+                    aria-label="Describe the tone"
+                    placeholder="e.g. calm, respectful, uses simple Urdu and English"
+                    value={settings.tone}
+                    onChange={(e) => set('tone', e.target.value)}
                   />
-                  Send daily WhatsApp summary to owner
-                </label>
-                {settings.dailySummaryEnabled && (
-                  <div className="space-y-1">
-                    <Label className="text-xs">Daily Summary Time</Label>
-                    <Input
-                      type="time"
-                      value={settings.dailySummaryTime}
-                      onChange={(e) =>
-                        setSettings({ ...settings, dailySummaryTime: e.target.value })
-                      }
-                    />
-                  </div>
                 )}
               </div>
+            </ListRow>
+            <ListRow label="Emojis" icon={<IconTile icon={Smile} tone="green" />}>
+              <Segmented
+                aria-label="Emojis"
+                size="sm"
+                value={ek === 'custom' ? 'some' : ek}
+                onChange={(v) => set('emojiPolicy', EMOJI[v].value)}
+                options={[
+                  { value: 'none', label: 'None' },
+                  { value: 'some', label: 'A few' },
+                  { value: 'lots', label: 'Lots' },
+                ]}
+              />
+            </ListRow>
+          </ListGroup>
 
-              <label className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={settings.businessHoursEnabled}
-                  onChange={(e) =>
-                    setSettings({
-                      ...settings,
-                      businessHoursEnabled: e.target.checked,
-                      businessHoursJson: settings.businessHoursJson ?? DEFAULT_SCHEDULE,
-                    })
-                  }
-                />
-                Enforce business hours (send closed-hours away message once outside schedule)
-              </label>
+          <ListGroup
+            title="Your business"
+            footer="The assistant also learns from everything you add in Knowledge."
+          >
+            <ListRow stacked label="Address and contact" icon={<IconTile icon={Briefcase} tone="blue" />}>
+              <Input
+                aria-label="Address and contact"
+                placeholder="e.g. Shop 14, Liberty Market, Lahore · 0300 1234567"
+                value={settings.contactInfo ?? ''}
+                onChange={(e) => set('contactInfo', e.target.value)}
+              />
+            </ListRow>
+            <ListRow stacked label="Anything else it should know" icon={<IconTile icon={Sparkles} tone="teal" />}>
+              <Textarea
+                rows={3}
+                aria-label="Anything else it should know"
+                placeholder="Delivery times, warranty, payment methods, things it should never promise…"
+                value={settings.customInstructions ?? ''}
+                onChange={(e) => set('customInstructions', e.target.value)}
+              />
+            </ListRow>
+          </ListGroup>
 
-              {settings.businessHoursEnabled && (
-                <div className="space-y-3 rounded-md border bg-slate-50 p-3">
-                  <div className="space-y-2">
-                    {WEEK_DAY_KEYS.map((dayKey) => {
-                      const dayCfg =
-                        settings.businessHoursJson?.[dayKey] ?? DEFAULT_SCHEDULE[dayKey];
-                      const updateDay = (patch: Partial<typeof dayCfg>) => {
-                        const base = settings.businessHoursJson ?? { ...DEFAULT_SCHEDULE };
-                        setSettings({
-                          ...settings,
-                          businessHoursJson: {
-                            ...base,
-                            [dayKey]: { ...dayCfg, ...patch },
-                          },
-                        });
-                      };
-                      return (
-                        <div key={dayKey} className="grid grid-cols-12 items-center gap-2 text-xs">
-                          <label className="col-span-4 flex items-center gap-2 font-medium">
-                            <input
-                              type="checkbox"
-                              checked={dayCfg.enabled}
-                              onChange={(e) => updateDay({ enabled: e.target.checked })}
-                            />
-                            {DAY_LABELS[dayKey]}
-                          </label>
+          <ListGroup
+            title="Opening hours"
+            footer={settings.businessHoursEnabled ? 'Outside these hours, customers get the away message once, and the assistant keeps the chat for your team.' : undefined}
+          >
+            <ListRow
+              label="Send an away message when closed"
+              icon={<IconTile icon={Clock} tone="orange" />}
+            >
+              <Switch
+                aria-label="Send an away message when closed"
+                checked={settings.businessHoursEnabled}
+                onCheckedChange={(v) => {
+                  set('businessHoursEnabled', v);
+                  if (v && !settings.businessHoursJson) set('businessHoursJson', DEFAULT_SCHEDULE);
+                }}
+              />
+            </ListRow>
+            {settings.businessHoursEnabled && (
+              <>
+                {WEEK_DAY_KEYS.map((day) => {
+                  const cfg = schedule[day] ?? DEFAULT_SCHEDULE[day];
+                  const update = (patch: Partial<typeof cfg>) =>
+                    set('businessHoursJson', { ...schedule, [day]: { ...cfg, ...patch } });
+                  return (
+                    <div key={day} className="flex items-center gap-3 px-4 py-2.5">
+                      <span className="w-10 text-[0.9375rem]">{DAY_SHORT[day]}</span>
+                      <Switch
+                        aria-label={`Open on ${DAY_SHORT[day]}`}
+                        checked={cfg.enabled}
+                        onCheckedChange={(v) => update({ enabled: v })}
+                        className="scale-[0.8]"
+                      />
+                      {cfg.enabled ? (
+                        <div className="ml-auto flex items-center gap-2 text-[0.875rem] text-muted-foreground">
                           <Input
                             type="time"
-                            className="col-span-4 h-8 text-xs"
-                            disabled={!dayCfg.enabled}
-                            value={dayCfg.open}
-                            onChange={(e) => updateDay({ open: e.target.value })}
+                            aria-label={`${DAY_SHORT[day]} opens`}
+                            className="h-9 w-[7.5rem] tabular-nums"
+                            value={cfg.open}
+                            onChange={(e) => update({ open: e.target.value })}
                           />
+                          to
                           <Input
                             type="time"
-                            className="col-span-4 h-8 text-xs"
-                            disabled={!dayCfg.enabled}
-                            value={dayCfg.close}
-                            onChange={(e) => updateDay({ close: e.target.value })}
+                            aria-label={`${DAY_SHORT[day]} closes`}
+                            className="h-9 w-[7.5rem] tabular-nums"
+                            value={cfg.close}
+                            onChange={(e) => update({ close: e.target.value })}
                           />
                         </div>
-                      );
-                    })}
-                  </div>
+                      ) : (
+                        <span className="ml-auto text-[0.875rem] text-muted-foreground">Closed</span>
+                      )}
+                    </div>
+                  );
+                })}
+                <ListRow label="Time zone">
+                  <Select
+                    aria-label="Time zone"
+                    className="w-48"
+                    value={settings.timezone}
+                    onChange={(e) => set('timezone', e.target.value)}
+                  >
+                    {zones.map((z) => (
+                      <option key={z} value={z}>
+                        {z.replace('_', ' ')}
+                      </option>
+                    ))}
+                  </Select>
+                </ListRow>
+                <ListRow stacked label="Away message">
+                  <Textarea
+                    rows={2}
+                    aria-label="Away message"
+                    value={settings.awayMessage}
+                    onChange={(e) => set('awayMessage', e.target.value)}
+                  />
+                </ListRow>
+              </>
+            )}
+          </ListGroup>
 
-                  <div className="space-y-1.5">
-                    <Label>Closed-Hours Away Message</Label>
-                    <Input
-                      value={settings.awayMessage}
-                      onChange={(e) => setSettings({ ...settings, awayMessage: e.target.value })}
-                    />
-                  </div>
+          <ListGroup title="Alerts for you">
+            <ListRow
+              label="Your WhatsApp number"
+              description="We message you when a customer needs a human."
+              icon={<IconTile icon={BellRing} tone="pink" />}
+            >
+              <Input
+                aria-label="Your WhatsApp number"
+                inputMode="tel"
+                placeholder="+92 300 1234567"
+                className="w-44 sm:w-52"
+                value={settings.ownerAlertPhone ?? ''}
+                onChange={(e) => set('ownerAlertPhone', e.target.value)}
+              />
+            </ListRow>
+            <ListRow label="Daily summary" description="A short recap of chats and new leads.">
+              <div className="flex items-center gap-3">
+                {settings.dailySummaryEnabled && (
+                  <Input
+                    type="time"
+                    aria-label="Daily summary time"
+                    className="h-9 w-[7.5rem] tabular-nums"
+                    value={settings.dailySummaryTime}
+                    onChange={(e) => set('dailySummaryTime', e.target.value)}
+                  />
+                )}
+                <Switch
+                  aria-label="Daily summary"
+                  checked={settings.dailySummaryEnabled}
+                  onCheckedChange={(v) => set('dailySummaryEnabled', v)}
+                />
+              </div>
+            </ListRow>
+          </ListGroup>
+
+          <ListGroup
+            title="AI model"
+            footer="Your key is encrypted and never shown again. OpenAI or Gemini also power Knowledge search and voice notes."
+          >
+            <ListRow label="Provider" icon={<IconTile icon={Sparkles} tone="indigo" />}>
+              <Segmented
+                aria-label="AI provider"
+                size="sm"
+                value={settings.provider}
+                onChange={(provider) =>
+                  setSettings((prev) => (prev ? { ...prev, provider, chatModel: DEFAULT_MODELS[provider] } : prev))
+                }
+                options={[
+                  { value: 'OPENAI', label: 'OpenAI' },
+                  { value: 'GEMINI', label: 'Gemini' },
+                  { value: 'ANTHROPIC', label: 'Claude' },
+                ]}
+              />
+            </ListRow>
+            <ListRow
+              stacked={!settings.hasApiKey || replacingKey}
+              label="API key"
+              description={
+                settings.hasApiKey && !replacingKey
+                  ? `${providerName} key ending ${settings.apiKeyLast4 ?? '••••'}`
+                  : `Paste your ${providerName} API key.`
+              }
+              icon={<IconTile icon={KeyRound} tone="gray" />}
+            >
+              {settings.hasApiKey && !replacingKey ? (
+                <div className="flex items-center gap-1.5">
+                  <Button variant="ghost" size="sm" disabled={testingKey} onClick={() => void handleTestApiKey()}>
+                    {testingKey ? <Loader2 className="animate-spin" /> : null}
+                    Test
+                  </Button>
+                  <Button variant="secondary" size="sm" onClick={() => setReplacingKey(true)}>
+                    Replace
+                  </Button>
+                  <Button variant="destructive" size="sm" disabled={saving} onClick={() => void handleClearApiKey()}>
+                    Remove
+                  </Button>
+                </div>
+              ) : (
+                <div className="flex gap-2">
+                  <Input
+                    type="password"
+                    autoComplete="off"
+                    aria-label="API key"
+                    placeholder={settings.provider === 'GEMINI' ? 'AIza…' : settings.provider === 'ANTHROPIC' ? 'sk-ant-…' : 'sk-…'}
+                    value={apiKeyInput}
+                    onChange={(e) => {
+                      setApiKeyInput(e.target.value);
+                      if (e.target.value.trim() && !settings.useOwnApiKey) set('useOwnApiKey', true);
+                    }}
+                  />
+                  <Button
+                    variant="secondary"
+                    disabled={testingKey || !apiKeyInput.trim()}
+                    onClick={() => void handleTestApiKey()}
+                  >
+                    {testingKey ? <Loader2 className="animate-spin" /> : null}
+                    Test
+                  </Button>
                 </div>
               )}
-            </div>
+            </ListRow>
+            {settings.provider === 'ANTHROPIC' && (
+              <div className="px-4 py-3">
+                <Notice tone="warning">
+                  Claude writes replies only. Knowledge search and voice notes still need an OpenAI or Gemini key on the platform.
+                </Notice>
+              </div>
+            )}
+          </ListGroup>
 
-            <Button type="submit" disabled={saving}>
-              {saving ? 'Saving...' : 'Save Agent Settings'}
-            </Button>
-          </form>
-        </CardContent>
-      </Card>
+          {/* Advanced */}
+          <div>
+            <button
+              type="button"
+              aria-expanded={showAdvanced}
+              onClick={() => setShowAdvanced((v) => !v)}
+              className="flex w-full items-center justify-between rounded-2xl px-4 py-3 text-left transition-colors hover:bg-fill/8"
+            >
+              <span>
+                <span className="block text-[0.9375rem] font-medium">Advanced</span>
+                <span className="block text-[0.8125rem] text-muted-foreground">
+                  Fine-tune wording, model and how sure the assistant must be before replying.
+                </span>
+              </span>
+              <ChevronDown className={cn('h-5 w-5 text-muted-foreground transition-transform duration-200', showAdvanced && 'rotate-180')} />
+            </button>
+
+            {showAdvanced && (
+              <div className="mt-3 animate-sheet-in space-y-7">
+                <ListGroup title="Wording">
+                  <ListRow stacked label="When it doesn't know the answer">
+                    <Textarea rows={2} aria-label="When it doesn't know the answer" value={settings.fallbackMessage} onChange={(e) => set('fallbackMessage', e.target.value)} />
+                  </ListRow>
+                  <ListRow stacked label="When asked if it's a bot">
+                    <Textarea rows={2} aria-label="When asked if it's a bot" value={settings.botDisclosureLine} onChange={(e) => set('botDisclosureLine', e.target.value)} />
+                  </ListRow>
+                  <ListRow stacked label="How to close a sale">
+                    <Textarea rows={2} aria-label="How to close a sale" value={settings.closingInstructions} onChange={(e) => set('closingInstructions', e.target.value)} />
+                  </ListRow>
+                  <ListRow stacked label="Discounts">
+                    <Input aria-label="Discounts" value={settings.discountRules} onChange={(e) => set('discountRules', e.target.value)} />
+                  </ListRow>
+                </ListGroup>
+
+                <ListGroup
+                  title="Accuracy"
+                  footer="Higher values mean the assistant replies less often but is more certain. Below the threshold, it hands the chat to you."
+                >
+                  <ListRow
+                    stacked
+                    label="Confidence needed to reply"
+                    description={`${Math.round(settings.minConfidenceThreshold * 100)}%`}
+                  >
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      aria-label="Confidence needed to reply"
+                      className="w-full accent-[hsl(var(--primary))]"
+                      value={settings.minConfidenceThreshold}
+                      onChange={(e) => set('minConfidenceThreshold', Number(e.target.value))}
+                    />
+                  </ListRow>
+                  <ListRow
+                    stacked
+                    label="How closely knowledge must match"
+                    description={`${Math.round(settings.similarityThreshold * 100)}%`}
+                  >
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      aria-label="How closely knowledge must match"
+                      className="w-full accent-[hsl(var(--primary))]"
+                      value={settings.similarityThreshold}
+                      onChange={(e) => set('similarityThreshold', Number(e.target.value))}
+                    />
+                  </ListRow>
+                </ListGroup>
+
+                <ListGroup title="Model">
+                  <ListRow label="Model name" description="Leave as is unless you know you need another model.">
+                    <Input
+                      aria-label="Model name"
+                      className="w-52 font-mono text-[0.8125rem]"
+                      value={settings.chatModel}
+                      onChange={(e) => set('chatModel', e.target.value)}
+                    />
+                  </ListRow>
+                  <ListRow label="Use my own API key" description="Turn off to use the platform's shared key, if your plan includes one.">
+                    <Switch
+                      aria-label="Use my own API key"
+                      checked={settings.useOwnApiKey}
+                      onCheckedChange={(v) => set('useOwnApiKey', v)}
+                    />
+                  </ListRow>
+                </ListGroup>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Live preview */}
+        <aside className="hidden xl:block">
+          <div className="sticky top-9">
+            <p className="mb-3 text-center text-[0.8125rem] font-medium text-muted-foreground">Preview</p>
+            <ChatPreview s={settings} />
+          </div>
+        </aside>
+      </div>
+
+      {/* Save bar */}
+      <div
+        className={cn(
+          'pointer-events-none fixed inset-x-0 bottom-5 z-40 flex justify-center px-4 transition-all duration-300 lg:pl-[17.5rem]',
+          dirty ? 'translate-y-0 opacity-100' : 'translate-y-6 opacity-0',
+        )}
+      >
+        <div className="glass-strong pointer-events-auto flex items-center gap-3 rounded-full py-2 pl-5 pr-2">
+          <span className="text-[0.875rem] font-medium">Unsaved changes</span>
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={saving}
+            onClick={() => {
+              setSettings(saved);
+              setApiKeyInput('');
+              setReplacingKey(false);
+              setCustomTone(saved ? toneKey(saved.tone) === 'custom' : false);
+            }}
+          >
+            Discard
+          </Button>
+          <Button size="sm" disabled={saving} onClick={() => void handleSave()}>
+            {saving ? <Loader2 className="animate-spin" /> : null}
+            {saving ? 'Saving' : 'Save changes'}
+          </Button>
+        </div>
+      </div>
     </div>
   );
 }

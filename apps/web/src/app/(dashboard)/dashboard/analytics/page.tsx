@@ -8,6 +8,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { ApiError, apiFetch } from '@/lib/api-client';
+import { humanize } from '@/lib/labels';
 
 export default function AnalyticsPage() {
   const [days, setDays] = useState(30);
@@ -55,7 +56,7 @@ export default function AnalyticsPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Analytics & Reports</h1>
+          <h1 className="large-title">Analytics</h1>
           <p className="text-sm text-muted-foreground">
             Track conversation volume, lead conversions, AI confidence, and knowledge gaps.
           </p>
@@ -85,12 +86,12 @@ export default function AnalyticsPage() {
       </div>
 
       {error && (
-        <div className="rounded-md border border-destructive/30 bg-destructive/10 px-4 py-2 text-sm text-destructive">
+        <div className="rounded-xl bg-destructive/10 px-4 py-2 text-sm text-destructive">
           {error}
         </div>
       )}
       {notice && (
-        <div className="rounded-md border border-primary/30 bg-primary/10 px-4 py-2 text-sm text-primary">
+        <div className="rounded-xl bg-primary/10 px-4 py-2 text-sm text-primary">
           {notice}
         </div>
       )}
@@ -154,7 +155,7 @@ export default function AnalyticsPage() {
               <CardHeader>
                 <CardTitle className="flex items-center gap-2 text-base">
                   <BarChart3 className="h-4 w-4 text-primary" />
-                  Daily WhatsApp Activity (Last {data.periodDays} Days)
+                  Messages per day
                 </CardTitle>
               </CardHeader>
               <CardContent>
@@ -166,10 +167,10 @@ export default function AnalyticsPage() {
                       <div
                         key={point.date}
                         title={`${point.date}: ${point.inbound} in, ${point.outbound} out, ${point.newLeads} leads`}
-                        className="group flex flex-1 flex-col items-center justify-end gap-1"
+                        className="group flex h-full flex-1 flex-col items-center justify-end gap-1"
                       >
                         <div
-                          className="w-full rounded-t bg-primary/80 transition-all group-hover:bg-primary"
+                          className="w-full rounded-t-[0.4rem] bg-primary/75 transition-colors group-hover:bg-primary"
                           style={{ height: `${total === 0 ? 4 : heightPct}%` }}
                         />
                       </div>
@@ -197,14 +198,14 @@ export default function AnalyticsPage() {
                   return (
                     <div key={status} className="space-y-1 text-xs">
                       <div className="flex justify-between font-medium">
-                        <span>{status}</span>
+                        <span>{humanize(status)}</span>
                         <span>
                           {count} ({pct}%)
                         </span>
                       </div>
-                      <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                      <div className="h-2 w-full overflow-hidden rounded-full bg-fill/12">
                         <div
-                          className="h-full bg-emerald-600"
+                          className="h-full bg-success"
                           style={{ width: `${pct}%` }}
                         />
                       </div>
@@ -243,7 +244,7 @@ export default function AnalyticsPage() {
                       className="flex items-center justify-between gap-3 rounded-md border p-2.5 text-sm"
                     >
                       <span>{u.questionText}</span>
-                      <Badge variant="outline">{u.reason}</Badge>
+                      <Badge variant="secondary">{humanize(u.reason)}</Badge>
                     </div>
                   ))}
                 </div>

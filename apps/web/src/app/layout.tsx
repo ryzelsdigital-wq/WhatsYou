@@ -1,15 +1,35 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
+// SF Pro is used on Apple devices; self-hosted Inter is the fallback elsewhere
+import '@fontsource-variable/inter';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'ReplyMate — AI WhatsApp Sales & Support Agent',
-  description: 'Multi-tenant AI-powered WhatsApp customer service and lead management platform.',
+  title: 'Ryzels',
+  description: 'AI assistant that answers your customers on WhatsApp, captures leads and hands off to your team.',
 };
+
+export const viewport: Viewport = {
+  themeColor: [
+    { media: '(prefers-color-scheme: light)', color: '#F5F5F7' },
+    { media: '(prefers-color-scheme: dark)', color: '#000000' },
+  ],
+};
+
+// Applies the saved theme before first paint to avoid a light/dark flash
+const themeScript = `(function(){try{var t=localStorage.getItem('ryzels-theme')||'system';var d=t==='dark'||(t==='system'&&window.matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.classList.toggle('dark',d);}catch(e){}})();`;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
-      <body className="min-h-screen antialiased">{children}</body>
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeScript }} />
+      </head>
+      <body className="min-h-screen font-sans antialiased">
+        <div className="ambient" aria-hidden="true">
+          <span />
+        </div>
+        {children}
+      </body>
     </html>
   );
 }

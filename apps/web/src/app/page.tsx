@@ -24,7 +24,7 @@ export default function HomePage() {
 
   return (
     <main className="flex min-h-screen items-center justify-center">
-      <div className="text-sm text-muted-foreground">Loading ReplyMate...</div>
+      <div className="text-sm text-muted-foreground">Loading…</div>
     </main>
   );
 }

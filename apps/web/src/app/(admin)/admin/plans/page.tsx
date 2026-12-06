@@ -55,14 +55,14 @@ export default function AdminPlansPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">Plans & Limits</h1>
+        <h1 className="large-title">Plans</h1>
         <p className="text-sm text-muted-foreground">
           Configure Starter, Business, and Pro default reply, document, and number quotas.
         </p>
       </div>
 
       {savedSlug && (
-        <div className="rounded-md border border-primary/30 bg-primary/10 px-4 py-2 text-sm text-primary">
+        <div className="rounded-xl bg-primary/10 px-4 py-2 text-sm text-primary">
           Updated plan &ldquo;{savedSlug}&rdquo;.
         </div>
       )}
@@ -100,7 +100,7 @@ export default function AdminPlansPage() {
                 />
               </div>
               <div className="space-y-1">
-                <Label>Daily Anti-Ban Send Cap / Number</Label>
+                <Label>Daily messages per number</Label>
                 <Input
                   type="number"
                   value={plan.dailySendCapPerNumber}

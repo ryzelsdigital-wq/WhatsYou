@@ -185,9 +185,9 @@ export default function WhatsAppConnectionPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">WhatsApp Connection</h1>
+          <h1 className="large-title">WhatsApp</h1>
           <p className="text-sm text-muted-foreground">
-            One dedicated Baileys session per workspace, with encrypted credentials stored in PostgreSQL.
+            Link your business number once. Your login stays encrypted on our servers.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -200,18 +200,18 @@ export default function WhatsAppConnectionPage() {
       </div>
 
       {error && (
-        <div className="rounded-md border border-destructive/30 bg-destructive/10 px-4 py-2 text-sm text-destructive">
+        <div className="rounded-xl bg-destructive/10 px-4 py-2 text-sm text-destructive">
           {error}
         </div>
       )}
       {notice && (
-        <div className="rounded-md border border-primary/30 bg-primary/10 px-4 py-2 text-sm text-primary">
+        <div className="rounded-xl bg-primary/10 px-4 py-2 text-sm text-primary">
           {notice}
         </div>
       )}
 
       {session.status === 'LOGGED_OUT' && (
-        <div className="flex items-start gap-3 rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+        <div className="flex items-start gap-3 rounded-md border bg-warning/12 px-4 py-3 text-sm text-[hsl(30_100%_32%)] dark:text-warning">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           <div>
             Your WhatsApp session was logged out ({session.disconnectReason ?? 'session ended'}). Click{' '}
@@ -234,7 +234,7 @@ export default function WhatsAppConnectionPage() {
           <CardContent className="space-y-5">
             {session.status === 'CONNECTED' ? (
               <div className="space-y-4">
-                <div className="flex items-center gap-3 rounded-lg border bg-slate-50 p-4">
+                <div className="flex items-center gap-3 rounded-lg border bg-fill/8 p-4">
                   <CheckCircle2 className="h-8 w-8 text-primary" />
                   <div>
                     <p className="font-semibold">
@@ -269,7 +269,7 @@ export default function WhatsAppConnectionPage() {
                 if (isExpired) {
                   return (
                     <div className="space-y-4">
-                      <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+                      <div className="rounded-lg border bg-warning/12 p-4 text-sm text-[hsl(30_100%_32%)] dark:text-warning">
                         This QR code expired before it was scanned. Generate a fresh QR code below and scan within 60 seconds.
                       </div>
                       <Button disabled={actionBusy} onClick={() => void handleConnect()}>
@@ -282,7 +282,7 @@ export default function WhatsAppConnectionPage() {
 
                 return (
                   <div className="flex flex-col items-center space-y-4">
-                    <div className="rounded-xl border bg-white p-4 shadow-sm">
+                    <div className="rounded-2xl bg-white p-4 shadow-sm">
                       <QRCodeSVG value={session.qrCode} size={256} level="M" marginSize={4} />
                     </div>
                     <p className="text-center text-xs text-muted-foreground">
@@ -304,7 +304,7 @@ export default function WhatsAppConnectionPage() {
             ) : session.status === 'CONNECTING' ? (
               <div className="flex flex-col items-center space-y-3 py-8 text-center">
                 <Loader2 className="h-8 w-8 animate-spin text-primary" />
-                <p className="text-sm font-medium">Starting Baileys session & generating QR...</p>
+                <p className="text-sm font-medium">Preparing your QR code…</p>
                 <Button variant="outline" size="sm" disabled={actionBusy} onClick={() => void handleConnect()}>
                   <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
                   Retry Connection
@@ -327,20 +327,20 @@ export default function WhatsAppConnectionPage() {
 
         <Card>
           <CardHeader>
-            <CardTitle>Anti-Ban Protection & Daily Quota</CardTitle>
+            <CardTitle>Sending limits</CardTitle>
             <CardDescription>
-              Safeguards enforced automatically on every outbound queue job.
+              Keeps your number safe from WhatsApp bans by pacing every message.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="rounded-md bg-slate-50 p-4">
+            <div className="rounded-md bg-fill/8 p-4">
               <div className="flex items-center justify-between text-sm font-medium">
-                <span>Daily Send Cap (Per Number)</span>
+                <span>Sent today</span>
                 <span className="font-mono">
                   {session.dailySendCount} / {session.dailySendCap}
                 </span>
               </div>
-              <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-200">
+              <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-fill/18">
                 <div
                   className="h-full bg-primary transition-all"
                   style={{
@@ -358,7 +358,7 @@ export default function WhatsAppConnectionPage() {
 
             {session.status === 'CONNECTED' && (
               <form onSubmit={handleSendReply} className="space-y-3 border-t pt-4">
-                <Label className="text-xs uppercase text-muted-foreground">
+                <Label className="text-muted-foreground">
                   Reply to Inbound Contact
                 </Label>
                 {session.recentContacts.length === 0 ? (
@@ -368,7 +368,7 @@ export default function WhatsAppConnectionPage() {
                 ) : (
                   <>
                     <select
-                      className="flex h-9 w-full rounded-md border border-input bg-card px-3 text-sm"
+                      className="flex h-9 w-full rounded-md field px-3 text-sm"
                       value={selectedJid}
                       onChange={(e) => setSelectedJid(e.target.value)}
                     >

@@ -1,36 +1,32 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
+import { useRouter } from 'next/navigation';
 import type { AuthUserDto } from '@replymate/shared';
 import {
-  BarChart3,
   BookOpen,
-  Bot,
-  Inbox,
-  LayoutDashboard,
-  LogOut,
+  ChartNoAxesColumn,
+  House,
   MessageCircle,
+  MessagesSquare,
+  Sparkles,
   Users,
 } from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
+import { AppShell, ShellLoading, type NavItem } from '@/components/shell/app-shell';
 import { apiFetch } from '@/lib/api-client';
 import { cn } from '@/lib/utils';
 
-const NAV_ITEMS = [
-  { href: '/dashboard', label: 'Overview', icon: LayoutDashboard, exact: true },
-  { href: '/dashboard/whatsapp', label: 'WhatsApp', icon: MessageCircle },
-  { href: '/dashboard/knowledge-base', label: 'Knowledge Base', icon: BookOpen },
-  { href: '/dashboard/agent-settings', label: 'Agent Settings', icon: Bot },
-  { href: '/dashboard/inbox', label: 'Inbox', icon: Inbox },
+const NAV_ITEMS: NavItem[] = [
+  { href: '/dashboard', label: 'Home', icon: House, exact: true },
+  { href: '/dashboard/inbox', label: 'Inbox', icon: MessagesSquare },
   { href: '/dashboard/leads', label: 'Leads', icon: Users },
-  { href: '/dashboard/analytics', label: 'Analytics', icon: BarChart3 },
+  { href: '/dashboard/knowledge-base', label: 'Knowledge', icon: BookOpen },
+  { href: '/dashboard/agent-settings', label: 'Assistant', icon: Sparkles },
+  { href: '/dashboard/whatsapp', label: 'WhatsApp', icon: MessageCircle },
+  { href: '/dashboard/analytics', label: 'Analytics', icon: ChartNoAxesColumn },
 ];
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
-  const pathname = usePathname();
   const router = useRouter();
   const [user, setUser] = useState<AuthUserDto | null>(null);
   const [checking, setChecking] = useState(true);
@@ -56,11 +52,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   }
 
   if (checking || !user || !user.tenant) {
-    return (
-      <div className="flex min-h-screen items-center justify-center text-sm text-muted-foreground">
-        Loading workspace...
-      </div>
-    );
+    return <ShellLoading label="Opening your workspace" />;
   }
 
   const { tenant } = user;
@@ -70,72 +62,36 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const limitReached = used >= limit;
 
   return (
-    <div className="flex min-h-screen bg-slate-50">
-      <aside className="flex w-64 flex-col border-r bg-card">
-        <div className="border-b px-5 py-4">
-          <div className="flex items-center justify-between gap-2">
-            <span className="truncate text-sm font-semibold">{tenant.businessName}</span>
-            <Badge variant="secondary">{tenant.plan.name}</Badge>
+    <AppShell
+      nav={NAV_ITEMS}
+      workspaceName={tenant.businessName}
+      workspaceMeta={`${tenant.plan.name} plan`}
+      userEmail={user.email}
+      onSignOut={() => void handleLogout()}
+      sidebarExtra={
+        <div className="rounded-2xl bg-fill/8 px-3.5 py-3">
+          <p className="text-[0.75rem] text-muted-foreground">AI replies this month</p>
+          <p className={cn('mt-0.5 text-[0.9375rem] font-semibold tabular-nums', limitReached && 'text-destructive')}>
+            {used.toLocaleString()}
+            <span className="font-normal text-muted-foreground"> of {limit.toLocaleString()}</span>
+          </p>
+          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-fill/15">
+            <div
+              className={cn('h-full rounded-full transition-[width] duration-500', limitReached ? 'bg-destructive' : 'bg-primary')}
+              style={{ width: `${usagePct}%` }}
+            />
           </div>
-          <p className="mt-0.5 truncate text-xs text-muted-foreground">{user.email}</p>
         </div>
-
-        <nav className="flex-1 space-y-1 p-3">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const active = item.exact
-              ? pathname === item.href
-              : pathname.startsWith(item.href);
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                className={cn(
-                  'flex items-center gap-2.5 rounded-md px-3 py-2 text-sm font-medium transition-colors',
-                  active
-                    ? 'bg-primary/10 text-primary'
-                    : 'text-muted-foreground hover:bg-secondary hover:text-foreground',
-                )}
-              >
-                <Icon className="h-4 w-4" />
-                {item.label}
-              </Link>
-            );
-          })}
-        </nav>
-
-        <div className="space-y-3 border-t p-4">
-          <div className="rounded-md bg-slate-50 p-3">
-            <div className="flex items-center justify-between text-xs font-medium">
-              <span>Monthly AI Replies</span>
-              <span className={limitReached ? 'text-destructive' : ''}>
-                {used} / {limit}
-              </span>
-            </div>
-            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
-              <div
-                className={cn('h-full transition-all', limitReached ? 'bg-destructive' : 'bg-primary')}
-                style={{ width: `${usagePct}%` }}
-              />
-            </div>
+      }
+      banner={
+        limitReached ? (
+          <div className="mx-4 mt-4 rounded-2xl bg-destructive/10 px-4 py-3 text-[0.875rem] text-destructive sm:mx-6 lg:mx-10">
+            You've used all {limit.toLocaleString()} AI replies for this month. The assistant is paused until your plan renews or is upgraded. You can still reply yourself from the Inbox.
           </div>
-
-          <div className="truncate text-xs text-muted-foreground">{user.email}</div>
-          <Button variant="outline" size="sm" className="w-full" onClick={handleLogout}>
-            <LogOut className="mr-2 h-3.5 w-3.5" />
-            Sign Out
-          </Button>
-        </div>
-      </aside>
-
-      <div className="flex flex-1 flex-col">
-        {limitReached && (
-          <div className="border-b border-destructive/20 bg-destructive/10 px-8 py-2.5 text-sm text-destructive">
-            Monthly AI reply limit reached ({used}/{limit}). Automated AI replies are paused until upgrade or renewal.
-          </div>
-        )}
-        <main className="flex-1 p-8">{children}</main>
-      </div>
-    </div>
+        ) : undefined
+      }
+    >
+      {children}
+    </AppShell>
   );
 }

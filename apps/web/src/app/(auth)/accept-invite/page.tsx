@@ -85,14 +85,14 @@ function AcceptInviteContent() {
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-8">
+    <main className="flex min-h-screen items-center justify-center bg-fill/8 px-4 py-8">
       <Card className="w-full max-w-md">
         <CardHeader className="space-y-2 text-center">
           <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-primary/10 text-primary">
             {completed ? <ShieldCheck className="h-6 w-6" /> : <KeyRound className="h-6 w-6" />}
           </div>
           <CardTitle>
-            {completed ? 'Connect Your Authenticator App' : 'Set Up Your ReplyMate Account'}
+            {completed ? 'Connect Your Authenticator App' : 'Set up your Ryzels account'}
           </CardTitle>
           <CardDescription>
             {completed
@@ -107,13 +107,13 @@ function AcceptInviteContent() {
             <p className="text-center text-sm text-muted-foreground">Validating invite...</p>
           ) : completed ? (
             <div className="space-y-4">
-              <div className="flex justify-center rounded-xl border bg-white p-4">
+              <div className="flex justify-center rounded-2xl bg-white p-4">
                 <QRCodeSVG value={completed.otpauthUrl} size={190} level="M" marginSize={3} />
               </div>
               <div className="space-y-1.5">
                 <Label className="text-xs">Manual Authenticator Setup Key</Label>
                 <div className="flex items-center gap-2">
-                  <code className="flex-1 break-all rounded border bg-slate-50 px-2.5 py-2 font-mono text-xs">
+                  <code className="flex-1 break-all rounded border bg-fill/8 px-2.5 py-2 font-mono text-xs">
                     {completed.totpSecret}
                   </code>
                   <Button
@@ -129,7 +129,7 @@ function AcceptInviteContent() {
               <div className="space-y-1.5">
                 <Label className="text-xs">Authenticator Link (`otpauth://`)</Label>
                 <div className="flex items-center gap-2">
-                  <code className="flex-1 truncate rounded border bg-slate-50 px-2.5 py-2 font-mono text-[11px]">
+                  <code className="flex-1 truncate rounded border bg-fill/8 px-2.5 py-2 font-mono text-[11px]">
                     {completed.otpauthUrl}
                   </code>
                   <Button
@@ -151,7 +151,7 @@ function AcceptInviteContent() {
             </div>
           ) : error && !preview ? (
             <div className="space-y-4 text-center">
-              <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+              <div className="rounded-xl bg-destructive/10 px-3 py-2 text-sm text-destructive">
                 {error}
               </div>
               <Link href="/login" className="text-sm text-primary hover:underline">
@@ -161,7 +161,7 @@ function AcceptInviteContent() {
           ) : (
             <form onSubmit={handleSubmit} className="space-y-4">
               {error && (
-                <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                <div className="rounded-xl bg-destructive/10 px-3 py-2 text-sm text-destructive">
                   {error}
                 </div>
               )}
