@@ -17,6 +17,7 @@ export {
   getRawPrismaClient,
   getTenantPrismaClient,
   disconnectPrisma,
+  encryptExistingChatData,
 } from './client';
 export {
   searchTenantKnowledgeChunks,

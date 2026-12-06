@@ -3,7 +3,7 @@ import dotenv from 'dotenv';
 import { Queue } from '@replymate/database';
 import { MemoryRedis as Redis } from '@replymate/database';
 import { createRedactedLogger, ObjectStorageService } from '@replymate/core';
-import { disconnectPrisma } from '@replymate/database';
+import { disconnectPrisma, encryptExistingChatData } from '@replymate/database';
 import {
   DailySummaryJobPayload,
   EmailJobPayload,
@@ -117,6 +117,15 @@ export async function startWorker(): Promise<void> {
   );
 
   await sessionManager.restoreActiveSessions();
+
+  // Encrypt chat content stored before encryption at rest was enabled
+  void encryptExistingChatData()
+    .then((count) => {
+      if (count > 0) logger.info({ count }, 'Encrypted existing chat records at rest');
+    })
+    .catch((err) => {
+      logger.warn({ errMessage: err instanceof Error ? err.message : 'unknown' }, 'Chat encryption backfill failed');
+    });
 
   logger.info(
     {
