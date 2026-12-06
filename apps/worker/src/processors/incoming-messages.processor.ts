@@ -144,12 +144,35 @@ export async function processIncomingWhatsAppMessage(
 
     // 3. Upsert Lead + Conversation and store inbound Message atomically
     const { lead, conversation } = await prisma.$transaction(async (tx) => {
-      const existingLead = await tx.lead.findUnique({
-        where: {
-          tenantId_phoneNumber: { tenantId, phoneNumber: payload.phoneNumber },
-        },
-        select: { id: true, name: true },
+      // Match the lead through the existing chat first (stable remoteJid), so a
+      // contact first stored under a WhatsApp LID gets its real number corrected.
+      const existingConv = await tx.conversation.findUnique({
+        where: { tenantId_remoteJid: { tenantId, remoteJid: payload.remoteJid } },
+        select: { lead: { select: { id: true, name: true, phoneNumber: true } } },
       });
+      let existingLead: { id: string; name: string | null } | null = null;
+      if (existingConv?.lead) {
+        existingLead = existingConv.lead;
+        if (existingConv.lead.phoneNumber !== payload.phoneNumber) {
+          const taken = await tx.lead.findUnique({
+            where: { tenantId_phoneNumber: { tenantId, phoneNumber: payload.phoneNumber } },
+            select: { id: true },
+          });
+          if (!taken) {
+            await tx.lead.update({
+              where: { id: existingConv.lead.id },
+              data: { phoneNumber: payload.phoneNumber },
+            });
+          }
+        }
+      } else {
+        existingLead = await tx.lead.findUnique({
+          where: {
+            tenantId_phoneNumber: { tenantId, phoneNumber: payload.phoneNumber },
+          },
+          select: { id: true, name: true },
+        });
+      }
 
       const upsertedLead = existingLead
         ? await tx.lead.update({

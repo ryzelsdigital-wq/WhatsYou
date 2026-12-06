@@ -5,6 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { ObjectStorageService } from '@replymate/core';
 import { requireTenantId } from '@replymate/database';
 import type {
   ConversationDetailDto,
@@ -15,6 +16,7 @@ import type {
   SendInboxReplyInput,
 } from '@replymate/shared';
 import type { AuthenticatedUser } from '../../common/decorators/current-user.decorator';
+import { getApiEnv } from '../../config/env.schema';
 import { PrismaService } from '../../prisma/prisma.module';
 import { QueuesService } from '../../queues/queues.module';
 import { UsageService } from '../usage/usage.service';
@@ -22,12 +24,30 @@ import { InboxEventsService } from './inbox-events.service';
 
 @Injectable()
 export class InboxService {
+  private storageClient: ObjectStorageService | undefined;
+
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(QueuesService) private readonly queues: QueuesService,
     @Inject(UsageService) private readonly usageService: UsageService,
     @Inject(InboxEventsService) private readonly events: InboxEventsService,
   ) {}
+
+  // Created on first use so the service can be constructed without storage config
+  private get storage(): ObjectStorageService {
+    if (!this.storageClient) {
+      const env = getApiEnv();
+      this.storageClient = new ObjectStorageService({
+        accountId: env.R2_ACCOUNT_ID,
+        endpoint: env.R2_ENDPOINT,
+        accessKeyId: env.R2_ACCESS_KEY_ID,
+        secretAccessKey: env.R2_SECRET_ACCESS_KEY,
+        bucketName: env.R2_BUCKET_NAME,
+        nodeEnv: env.NODE_ENV,
+      });
+    }
+    return this.storageClient;
+  }
 
   async listConversations(query: InboxQueryInput): Promise<ConversationSummaryDto[]> {
     const where: Record<string, unknown> = {
@@ -384,5 +404,55 @@ export class InboxService {
     });
 
     return { mode: 'AI' };
+  }
+
+  /**
+   * Deletes a chat and all its messages (and stored media) for this tenant.
+   * The lead record is kept; a new message from the same contact starts a fresh chat.
+   */
+  async deleteConversation(
+    actor: AuthenticatedUser,
+    conversationId: string,
+  ): Promise<{ deleted: true }> {
+    const tenantId = requireTenantId();
+    const conv = await this.prisma.scoped.conversation.findUnique({
+      where: { id: conversationId },
+    });
+    if (!conv) {
+      throw new NotFoundException('Conversation not found.');
+    }
+
+    const media = await this.prisma.scoped.message.findMany({
+      where: { conversationId: conv.id, mediaStorageKey: { not: null } },
+      select: { mediaStorageKey: true },
+    });
+
+    // Messages are removed by the ON DELETE CASCADE relation
+    await this.prisma.scoped.conversation.delete({ where: { id: conv.id } });
+
+    for (const m of media) {
+      if (m.mediaStorageKey) await this.storage.deleteObject(m.mediaStorageKey).catch(() => {});
+    }
+
+    await this.prisma.scoped.auditLog.create({
+      data: {
+        tenantId,
+        actorUserId: actor.id,
+        actorRole: actor.role,
+        action: 'CONVERSATION_DELETED',
+        resourceType: 'Conversation',
+        resourceId: conv.id,
+        metadata: { mediaFiles: media.length },
+      },
+    });
+
+    await this.events.publish({
+      type: 'deleted',
+      tenantId,
+      conversationId: conv.id,
+      timestamp: new Date().toISOString(),
+    });
+
+    return { deleted: true };
   }
 }

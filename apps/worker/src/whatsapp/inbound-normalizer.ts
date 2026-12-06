@@ -22,6 +22,29 @@ export function extractPhoneFromJid(jid: string): string {
   return digits || baseNumber;
 }
 
+/**
+ * WhatsApp may address 1:1 chats by a privacy LID (`<id>@lid`) instead of the
+ * phone number. Resolve the real number from the message's alternate JID or
+ * Baileys' LID->PN mapping; fall back to the JID digits only if both are missing.
+ */
+export async function resolvePhoneNumber(
+  sock: Pick<WASocket, 'signalRepository'> | null | undefined,
+  remoteJid: string,
+  altJid?: string | null,
+): Promise<string> {
+  if (!remoteJid.endsWith('@lid')) return extractPhoneFromJid(remoteJid);
+  if (altJid && altJid.endsWith('@s.whatsapp.net')) return extractPhoneFromJid(altJid);
+  try {
+    const lidMapping = (sock?.signalRepository as { lidMapping?: { getPNForLID(lid: string): Promise<string | null> } } | undefined)
+      ?.lidMapping;
+    const pn = await lidMapping?.getPNForLID(remoteJid);
+    if (pn) return extractPhoneFromJid(pn);
+  } catch {
+    // Mapping not available yet; fall through
+  }
+  return extractPhoneFromJid(remoteJid);
+}
+
 function unwrapMessageContent(message: proto.IMessage | null | undefined): proto.IMessage | null {
   if (!message) return null;
   if (message.ephemeralMessage?.message) {
@@ -137,6 +160,11 @@ export async function handleInboundBaileysMessages(params: {
   for (const msg of messages) {
     const normalized = normalizeBaileysMessage(msg);
     if (!normalized) continue;
+    normalized.phoneNumber = await resolvePhoneNumber(
+      sock,
+      normalized.remoteJid,
+      (msg.key as { remoteJidAlt?: string | null }).remoteJidAlt,
+    );
 
     let mediaStorageKey: string | null = null;
     if (normalized.needsMediaDownload) {
@@ -192,6 +220,7 @@ export async function handleInboundBaileysMessages(params: {
         },
         update: {
           lastInboundAt: new Date(),
+          phoneNumber: normalized.phoneNumber,
           ...(normalized.pushName ? { pushName: normalized.pushName } : {}),
         },
       });

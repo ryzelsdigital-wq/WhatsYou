@@ -25,7 +25,7 @@ export const handoffToggleSchema = z.object({
 export type HandoffToggleInput = z.infer<typeof handoffToggleSchema>;
 
 export const inboxRealtimeEventSchema = z.object({
-  type: z.enum(['message', 'handoff', 'resume_ai', 'delivery']),
+  type: z.enum(['message', 'handoff', 'resume_ai', 'delivery', 'deleted']),
   tenantId: z.string().min(1),
   conversationId: z.string().min(1),
   timestamp: z.string().datetime(),

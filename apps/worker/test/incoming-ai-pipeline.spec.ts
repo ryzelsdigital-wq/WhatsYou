@@ -79,6 +79,7 @@ function createBaseDeps(overrides?: {
       create: vi.fn(async () => ({ id: 'lead-1', name: 'Bilal' })),
     },
     conversation: {
+      findUnique: vi.fn(async () => null),
       upsert: vi.fn(async () => ({
         id: 'conv-1',
         tenantId: 'tenant-1',

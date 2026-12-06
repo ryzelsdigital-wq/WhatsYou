@@ -15,6 +15,7 @@ import {
   RefreshCw,
   Search,
   Send,
+  Trash2,
   UserCheck,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
@@ -46,6 +47,7 @@ export default function InboxPage() {
   const [replyText, setReplyText] = useState('');
   const [sending, setSending] = useState(false);
   const [toggling, setToggling] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const loadConversations = useCallback(async () => {
@@ -100,8 +102,11 @@ export default function InboxPage() {
     source.addEventListener('inbox', (ev) => {
       try {
         const parsed = JSON.parse((ev as MessageEvent<string>).data) as InboxRealtimeEvent;
+        if (parsed.type === 'deleted' && parsed.conversationId === selectedId) {
+          setSelectedId(null);
+        }
         void loadConversations();
-        if (parsed.conversationId === selectedId) {
+        if (parsed.type !== 'deleted' && parsed.conversationId === selectedId) {
           void loadDetail(parsed.conversationId);
         }
       } catch {
@@ -146,6 +151,27 @@ export default function InboxPage() {
       setError(err instanceof ApiError ? err.message : 'Failed to switch to human mode.');
     } finally {
       setToggling(false);
+    }
+  }
+
+  async function handleDeleteChat() {
+    if (!selectedId || !detail) return;
+    const who = detail.conversation.customerName || `+${detail.conversation.phoneNumber}`;
+    const ok = window.confirm(
+      `Delete the chat with ${who}? All messages in this chat will be permanently removed. The lead is kept.`,
+    );
+    if (!ok) return;
+    setError(null);
+    setDeleting(true);
+    try {
+      await apiFetch(`/inbox/conversations/${selectedId}`, { method: 'DELETE' });
+      setDetail(null);
+      setSelectedId(null);
+      await loadConversations();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to delete the chat.');
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -327,6 +353,21 @@ export default function InboxPage() {
                         Resume AI
                       </Button>
                     )}
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={deleting}
+                      onClick={() => void handleDeleteChat()}
+                      className="text-red-600 hover:bg-red-50 hover:text-red-700"
+                      title="Delete this chat"
+                    >
+                      {deleting ? (
+                        <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                      ) : (
+                        <Trash2 className="mr-1.5 h-4 w-4" />
+                      )}
+                      Delete
+                    </Button>
                   </div>
                 </div>
 

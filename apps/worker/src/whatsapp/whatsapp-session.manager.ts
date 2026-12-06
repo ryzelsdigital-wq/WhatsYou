@@ -15,7 +15,7 @@ import type {
   WhatsAppSessionStatusType,
 } from '@replymate/shared';
 import type { WorkerEnv } from '../config/env.schema';
-import { handleInboundBaileysMessages } from './inbound-normalizer';
+import { extractPhoneFromJid, handleInboundBaileysMessages, resolvePhoneNumber } from './inbound-normalizer';
 import { clearPgAuthState, createPgAuthState } from './pg-auth-state';
 
 const logger = createRedactedLogger('worker-wa-session-mgr');
@@ -397,6 +397,9 @@ export class WhatsAppSessionManager {
       });
 
       logger.info({ tenantId, phoneNumber }, 'WhatsApp session connected');
+      // Correct chats stored under a WhatsApp LID once the LID->number mapping is available
+      const sockForBackfill = managed.sock;
+      setTimeout(() => void this.backfillLidPhoneNumbers(tenantId, sockForBackfill), 15_000).unref?.();
       return;
     }
 
@@ -705,5 +708,48 @@ export class WhatsAppSessionManager {
     }
     await this.subRedis.quit();
     await this.pubRedis.quit();
+  }
+
+  /**
+   * Replaces LID-derived numbers on leads/contacts with the real phone number,
+   * using Baileys' LID->PN mapping. Safe to run repeatedly.
+   */
+  private async backfillLidPhoneNumbers(
+    tenantId: string,
+    sock: WASocket | null | undefined,
+  ): Promise<void> {
+    if (!sock) return;
+    try {
+      const convs = await this.rawPrisma.conversation.findMany({
+        where: { tenantId, remoteJid: { endsWith: '@lid' } },
+        select: { remoteJid: true, lead: { select: { id: true, phoneNumber: true } } },
+      });
+      let fixed = 0;
+      for (const conv of convs) {
+        const lidDigits = extractPhoneFromJid(conv.remoteJid);
+        const phone = await resolvePhoneNumber(sock, conv.remoteJid);
+        if (phone === lidDigits) continue; // mapping not known yet
+        if (conv.lead && conv.lead.phoneNumber !== phone) {
+          const taken = await this.rawPrisma.lead.findUnique({
+            where: { tenantId_phoneNumber: { tenantId, phoneNumber: phone } },
+            select: { id: true },
+          });
+          if (!taken) {
+            await this.rawPrisma.lead.update({ where: { id: conv.lead.id }, data: { phoneNumber: phone } });
+            fixed++;
+          }
+        }
+        await this.rawPrisma.whatsAppContact.updateMany({
+          where: { tenantId, remoteJid: conv.remoteJid },
+          data: { phoneNumber: phone },
+        });
+      }
+      if (fixed > 0) logger.info({ tenantId, fixed }, 'Corrected LID-based phone numbers');
+    } catch (err) {
+      logger.warn(
+        { tenantId, errMessage: err instanceof Error ? err.message : 'LID backfill failed' },
+        'Failed to backfill LID phone numbers',
+      );
+    }
   }
 }

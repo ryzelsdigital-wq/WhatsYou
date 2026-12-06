@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Inject,
   Param,
@@ -72,6 +73,15 @@ export class InboxController {
     @Param('id') id: string,
   ) {
     return this.inboxService.resumeAi(actor, id);
+  }
+
+  @Roles('CLIENT_OWNER', 'CLIENT_AGENT')
+  @Delete('conversations/:id')
+  deleteConversation(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('id') id: string,
+  ) {
+    return this.inboxService.deleteConversation(actor, id);
   }
 
   @Roles('CLIENT_OWNER', 'CLIENT_AGENT')
