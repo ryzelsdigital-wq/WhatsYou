@@ -20,6 +20,10 @@ import {
   type TestAiKeyResultDto,
   testBotInputSchema,
   TestBotInput,
+  testGuardSchema,
+  type TestGuardInput,
+  type TestGuardResultDto,
+  type GuardSuggestionDto,
   updateAiSettingsSchema,
   UpdateAiSettingsInput,
   updateUnansweredStatusSchema,
@@ -121,5 +125,18 @@ export class KnowledgeBaseController {
   ): Promise<TestAiKeyResultDto> {
     return this.kbService.testAiKey(body);
   }
-}
 
+  @Roles('CLIENT_OWNER', 'CLIENT_AGENT')
+  @Post('ai-settings/guard/test')
+  testGuard(
+    @Body(new ZodValidationPipe(testGuardSchema)) body: TestGuardInput,
+  ): Promise<TestGuardResultDto> {
+    return this.kbService.testGuard(body);
+  }
+
+  @Roles('CLIENT_OWNER')
+  @Post('ai-settings/guard/suggest')
+  suggestGuardTopics(): Promise<GuardSuggestionDto> {
+    return this.kbService.suggestGuardTopics();
+  }
+}

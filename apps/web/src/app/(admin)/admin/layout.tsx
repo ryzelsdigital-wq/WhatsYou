@@ -3,13 +3,14 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { AuthUserDto } from '@replymate/shared';
-import { Building2, Layers3 } from 'lucide-react';
+import { Building2, Layers3, ShieldCheck } from 'lucide-react';
 import { AppShell, ShellLoading, type NavItem } from '@/components/shell/app-shell';
 import { apiFetch } from '@/lib/api-client';
 
 const NAV_ITEMS: NavItem[] = [
   { href: '/admin/tenants', label: 'Businesses', icon: Building2 },
   { href: '/admin/plans', label: 'Plans', icon: Layers3 },
+  { href: '/admin/protection', label: 'Protection', icon: ShieldCheck },
 ];
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {

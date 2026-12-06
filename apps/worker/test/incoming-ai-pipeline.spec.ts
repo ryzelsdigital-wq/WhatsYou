@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { processIncomingWhatsAppMessage, IncomingWorkerDeps } from '../src/processors/incoming-messages.processor';
 
 function createBaseDeps(overrides?: {
+  guardEnabled?: boolean;
   conversationMode?: 'AI' | 'HUMAN';
   awayWindowKey?: string | null;
   businessHoursEnabled?: boolean;
@@ -31,6 +32,7 @@ function createBaseDeps(overrides?: {
     message: {
       findUnique: vi.fn(async () => null),
       findMany: vi.fn(async () => []),
+      count: vi.fn(async () => 1),
       create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({
         id: `msg_${++msgSeq}`,
         ...data,
@@ -56,6 +58,8 @@ function createBaseDeps(overrides?: {
         apiKeyIv: null,
         apiKeyAuthTag: null,
         autoReplyEnabled: true,
+        // Topic protection is covered by guard-pipeline.spec.ts
+        guardEnabled: overrides?.guardEnabled ?? false,
         businessHoursEnabled: overrides?.businessHoursEnabled ?? false,
         timezone: 'UTC',
         businessHoursJson: {
@@ -81,6 +85,9 @@ function createBaseDeps(overrides?: {
     whatsAppSavedName: {
       findFirst: vi.fn(async () => null),
     },
+    document: { findMany: vi.fn(async () => []) },
+    guardEvent: { create: vi.fn(async () => ({ id: 'g-1' })) },
+    platformSetting: { findUnique: vi.fn(async () => null) },
     conversation: {
       findUnique: vi.fn(async () => null),
       upsert: vi.fn(async () => ({
@@ -231,6 +238,7 @@ function createBaseDeps(overrides?: {
     aiLogs,
     notifications,
     ragService,
+    prismaMock,
     getConvMode: () => convMode,
   };
 }
@@ -302,6 +310,70 @@ describe('Phase 4 Incoming AI Reply Pipeline', () => {
     expect(ctx.outgoingJobs[1]).toMatchObject({
       remoteJid: '923001112233@s.whatsapp.net',
       isOwnerSystemAlert: true,
+    });
+  });
+
+  describe('Topic protection', () => {
+    const fakeGuard = (label: string) => ({
+      chatComplete: vi.fn(async () => ({
+        text: JSON.stringify({ label, lang: 'en' }),
+        tokensInput: 150,
+        tokensOutput: 8,
+        model: 'gpt-4o-mini',
+      })),
+    });
+
+    it('declines an off-topic question with the polite reply: no main AI call, no quota, no text stored', async () => {
+      const ctx = createBaseDeps({ guardEnabled: true });
+      ctx.deps.guardClient = fakeGuard('OFF_TOPIC');
+      const res = await processIncomingWhatsAppMessage(ctx.deps, { ...sampleInbound, text: 'Who won the cricket world cup?' });
+
+      expect(res.status).toBe('GUARD_BLOCKED');
+      expect(ctx.ragService.generateGroundedReply).not.toHaveBeenCalled();
+      const tu = ctx.prismaMock.tenantUsage as { updateMany: ReturnType<typeof vi.fn> };
+      expect(tu.updateMany).not.toHaveBeenCalled();
+      expect(ctx.outgoingJobs).toHaveLength(1);
+      expect(String(ctx.outgoingJobs[0]!.text)).toContain('Crescent Clinic');
+
+      const ge = ctx.prismaMock.guardEvent as { create: ReturnType<typeof vi.fn> };
+      const event = ge.create.mock.calls[0]![0].data as Record<string, unknown>;
+      expect(event).toMatchObject({ tenantId: 'tenant-1', kind: 'OFF_TOPIC', source: 'classifier' });
+      expect(JSON.stringify(event)).not.toContain('cricket');
+      expect(ctx.aiLogs.some((l) => l.operation === 'GUARD')).toBe(true);
+    });
+
+    it('blocks code requests without calling any AI', async () => {
+      const ctx = createBaseDeps({ guardEnabled: true });
+      const guard = fakeGuard('ON_TOPIC');
+      ctx.deps.guardClient = guard;
+      const res = await processIncomingWhatsAppMessage(ctx.deps, { ...sampleInbound, text: 'mujhe ek HTML page bana do' });
+      expect(res.status).toBe('GUARD_BLOCKED');
+      expect(guard.chatComplete).not.toHaveBeenCalled();
+      expect(ctx.ragService.generateGroundedReply).not.toHaveBeenCalled();
+    });
+
+    it('lets business questions through to the normal reply', async () => {
+      const ctx = createBaseDeps({ guardEnabled: true });
+      ctx.deps.guardClient = fakeGuard('ON_TOPIC');
+      const res = await processIncomingWhatsAppMessage(ctx.deps, { ...sampleInbound, text: 'aap ka rate kya hai?' });
+      expect(res.status).not.toBe('GUARD_BLOCKED');
+      expect(ctx.ragService.generateGroundedReply).toHaveBeenCalledTimes(1);
+    });
+
+    it('plays safe when the check fails', async () => {
+      const ctx = createBaseDeps({ guardEnabled: true });
+      ctx.deps.guardClient = { chatComplete: vi.fn(async () => { throw new Error('timeout'); }) };
+      const res = await processIncomingWhatsAppMessage(ctx.deps, { ...sampleInbound, text: 'what are your prices?' });
+      expect(res.status).toBe('GUARD_BLOCKED');
+      expect(ctx.ragService.generateGroundedReply).not.toHaveBeenCalled();
+    });
+
+    it('stops replying to a customer flooding messages', async () => {
+      const ctx = createBaseDeps({ guardEnabled: true });
+      (ctx.prismaMock.message as { count: ReturnType<typeof vi.fn> }).count.mockResolvedValue(31);
+      const res = await processIncomingWhatsAppMessage(ctx.deps, sampleInbound);
+      expect(res.status).toBe('GUARD_RATE_LIMITED');
+      expect(ctx.outgoingJobs).toHaveLength(0);
     });
   });
 });

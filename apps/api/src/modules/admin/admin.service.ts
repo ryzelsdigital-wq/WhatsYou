@@ -5,9 +5,17 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { createRedactedLogger, generateRandomToken, sha256Hex } from '@replymate/core';
+import {
+  createRedactedLogger,
+  generateRandomToken,
+  loadGuardDefaults,
+  saveGuardDefaults,
+  sha256Hex,
+} from '@replymate/core';
 import type {
   CreateTenantInput,
+  GuardDefaultsInput,
+  GuardTotalsDto,
   ListTenantsQuery,
   UpdatePlanInput,
   UpdateTenantInput,
@@ -524,5 +532,43 @@ export class AdminService {
         limitReachedNotifiedAt: u.limitReachedNotifiedAt,
       })),
     };
+  }
+
+  /** Global protection defaults plus platform totals. Counts only, never message content. */
+  async getGuardOverview(days: number) {
+    const periodDays = Math.min(Math.max(days, 1), 90);
+    const since = new Date(Date.now() - periodDays * 24 * 60 * 60 * 1000);
+    const defaults = await loadGuardDefaults(this.prisma.raw);
+    const [grouped, perTenant, disabled, tenants] = await Promise.all([
+      this.prisma.raw.guardEvent.groupBy({ by: ['kind'], where: { createdAt: { gte: since } }, _count: { _all: true } }),
+      this.prisma.raw.guardEvent.groupBy({ by: ['tenantId'], where: { createdAt: { gte: since } } }),
+      this.prisma.raw.tenantAiSettings.count({ where: { guardEnabled: defaults.enabled ? false : { not: true } } }),
+      this.prisma.raw.tenant.count(),
+    ]);
+    const byKind: Record<string, number> = {};
+    for (const g of grouped) byKind[g.kind] = g._count._all;
+    const totals: GuardTotalsDto = {
+      periodDays,
+      byKind,
+      total: Object.values(byKind).reduce((a, b) => a + b, 0),
+      businessesProtected: Math.max(tenants - disabled, 0),
+      businessesWithBlocks: perTenant.length,
+    };
+    return { defaults, totals };
+  }
+
+  async updateGuardDefaults(input: GuardDefaultsInput, actor: AuthenticatedUser) {
+    const defaults = await saveGuardDefaults(input, this.prisma.raw);
+    await this.prisma.raw.auditLog.create({
+      data: {
+        tenantId: null,
+        actorUserId: actor.id,
+        actorRole: actor.role,
+        action: 'GUARD_DEFAULTS_UPDATED',
+        resourceType: 'PlatformSetting',
+        metadata: { fields: Object.keys(input) },
+      },
+    });
+    return defaults;
   }
 }

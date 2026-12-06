@@ -28,6 +28,7 @@ export class AnalyticsService {
       aiUsageAgg,
       aiConfidenceAgg,
       openUnanswered,
+      blockedMessages,
     ] = await Promise.all([
       this.prisma.scoped.conversation.findMany({
         select: { mode: true, handedOffAt: true },
@@ -58,6 +59,14 @@ export class AnalyticsService {
         orderBy: { createdAt: 'desc' },
         take: 8,
         select: { id: true, questionText: true, reason: true, createdAt: true },
+      }),
+      // Count of declined customer messages; output filtering and spam limits are not counted here
+      this.prisma.scoped.guardEvent.count({
+        where: {
+          tenantId,
+          createdAt: { gte: since },
+          kind: { in: ['OFF_TOPIC', 'INJECTION', 'CODE_REQUEST', 'CHECK_FAILED'] },
+        },
       }),
     ]);
 
@@ -145,6 +154,7 @@ export class AnalyticsService {
         totalTokensOutput: aiUsageAgg._sum.tokensOutput ?? 0,
         estimatedCostUsd: Number((((aiUsageAgg._sum.costMicros ?? 0) / 1_000_000)).toFixed(4)),
         openUnansweredCount: openUnanswered.length,
+        blockedMessages,
       },
       leadsByStatus,
       leadsByScore,

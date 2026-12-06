@@ -150,6 +150,8 @@ export interface AnalyticsDashboardDto {
     totalTokensOutput: number;
     estimatedCostUsd: number;
     openUnansweredCount: number;
+    /** Off-topic or unsafe messages the assistant declined in this period (count only). */
+    blockedMessages: number;
   };
   leadsByStatus: Record<LeadStatusType, number>;
   leadsByScore: Record<LeadScoreType, number>;

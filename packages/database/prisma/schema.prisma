@@ -60,6 +60,7 @@ enum AiOperation {
   FAQ_GENERATE
   DAILY_SUMMARY
   HANDOFF_ALERT
+  GUARD
 }
 
 enum WhatsAppSessionStatus {
@@ -455,12 +456,19 @@ model TenantAiSettings {
   lastDailySummaryDate String? @db.MediumText
 
   // RAG tuning
-  temperature            Float   @default(0.2)
-  maxContextChunks       Int     @default(6)
-  similarityThreshold    Float   @default(0.45)
-  minConfidenceThreshold Float   @default(0.55)
-  autoReplyEnabled       Boolean @default(true)
-  replyDebounceMs        Int     @default(1500)
+  temperature            Float    @default(0.2)
+  maxContextChunks       Int      @default(6)
+  similarityThreshold    Float    @default(0.45)
+  minConfidenceThreshold Float    @default(0.55)
+  autoReplyEnabled       Boolean  @default(true)
+  replyDebounceMs        Int      @default(1500)
+  // Topic protection (all optional: empty means platform defaults / auto scope)
+  guardEnabled           Boolean?
+  guardStrictness        String?  @db.VarChar(16)
+  guardSummary           String?  @db.MediumText
+  guardAllowedTopics     String?  @db.MediumText
+  guardAvoidTopics       String?  @db.MediumText
+  guardOffTopicReply     String?  @db.VarChar(1000)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -706,6 +714,10 @@ model Conversation {
   lastMessageAt      DateTime?
   lastMessagePreview String?   @db.MediumText
   isArchived         Boolean   @default(false)
+  // Topic protection: repeated off-topic messages pause AI replies for a while
+  guardStrikes       Int       @default(0)
+  guardStrikeAt      DateTime?
+  aiMutedUntil       DateTime?
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
 
@@ -854,4 +866,25 @@ model QueueJob {
   @@unique([queue, jobKey])
   @@index([queue, status, runAt])
   @@index([queue, status, finishedAt])
+}
+
+/// Count-only record of a blocked message. Never stores message text.
+model GuardEvent {
+  id             String   @id @default(cuid())
+  tenantId       String   @db.VarChar(191)
+  conversationId String?  @db.VarChar(191)
+  kind           String   @db.VarChar(24) // OFF_TOPIC | INJECTION | CODE_REQUEST | CHECK_FAILED | OUTPUT_FILTERED | RATE_LIMITED | TOO_LONG | MUTED
+  source         String   @db.VarChar(16) // precheck | classifier | fallback | output | limits
+  language       String?  @db.VarChar(12)
+  createdAt      DateTime @default(now())
+
+  @@index([tenantId, createdAt])
+  @@index([createdAt])
+}
+
+/// Platform-wide settings managed by the super admin (no business content).
+model PlatformSetting {
+  key       String   @id @db.VarChar(64)
+  value     Json
+  updatedAt DateTime @updatedAt
 }

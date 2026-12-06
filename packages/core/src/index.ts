@@ -15,3 +15,5 @@ export * from './utils/business-hours';
 export * from './rag/rag-pipeline.service';
 export * from './leads/lead-intelligence.service';
 export * from './integrations/google-sheets.client';
+export * from './guard/topic-guard';
+export * from './guard/guard-config';

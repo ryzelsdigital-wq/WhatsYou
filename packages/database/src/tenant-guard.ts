@@ -24,6 +24,7 @@ export const STRICT_TENANT_MODELS = new Set<string>([
   'AiUsageLog',
   'GoogleSheetIntegration',
   'ExportJob',
+  'GuardEvent',
 ]);
 
 /**

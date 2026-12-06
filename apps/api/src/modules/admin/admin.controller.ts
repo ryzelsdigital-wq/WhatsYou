@@ -1,5 +1,7 @@
 import { Body, Controller, Get, Inject, Param, Patch, Post, Query } from '@nestjs/common';
 import {
+  guardDefaultsSchema,
+  type GuardDefaultsInput,
   createTenantSchema,
   CreateTenantInput,
   listTenantsQuerySchema,
@@ -84,5 +86,18 @@ export class AdminController {
   @Get('tenants/:id/usage')
   getTenantUsage(@Param('id') id: string) {
     return this.adminService.getTenantUsage(id);
+  }
+
+  @Get('guard')
+  getGuard(@Query('days') days?: string) {
+    return this.adminService.getGuardOverview(Number(days) || 7);
+  }
+
+  @Patch('guard')
+  updateGuard(
+    @Body(new ZodValidationPipe(guardDefaultsSchema)) body: GuardDefaultsInput,
+    @CurrentUser() actor: AuthenticatedUser,
+  ) {
+    return this.adminService.updateGuardDefaults(body, actor);
   }
 }

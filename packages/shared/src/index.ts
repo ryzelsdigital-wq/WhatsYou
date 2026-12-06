@@ -1,5 +1,6 @@
 export * from './constants/roles';
 export * from './constants/queues';
+export * from './constants/guard-presets';
 export * from './schemas/auth.schema';
 export * from './schemas/plan.schema';
 export * from './schemas/tenant.schema';

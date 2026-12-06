@@ -232,10 +232,11 @@ export default function DashboardOverviewPage() {
               Analytics
             </Link>
           </div>
-          <div className="mt-5 grid grid-cols-3 gap-4">
+          <div className="mt-5 grid grid-cols-2 gap-4 sm:grid-cols-4">
             <Stat label="Conversations" value={stats?.overview.totalConversations ?? '–'} />
             <Stat label="Handled by AI" value={stats?.overview.aiActiveChats ?? '–'} />
             <Stat label="Needed you" value={stats?.overview.humanHandoffs ?? '–'} />
+            <Stat label="Off-topic blocked" value={stats?.overview.blockedMessages ?? '–'} />
           </div>
           <div className="-mx-1 mt-5">
             <Sparkline values={series} />

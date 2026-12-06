@@ -108,6 +108,13 @@ export const updateAiSettingsSchema = z.object({
     .string()
     .regex(/^\d{2}:\d{2}$/, 'Use HH:MM 24h format')
     .optional(),
+  // Topic protection (all optional; empty means "work it out automatically")
+  guardEnabled: z.boolean().optional(),
+  guardStrictness: z.enum(['strict', 'relaxed']).optional(),
+  guardSummary: z.string().trim().max(2000).nullable().optional(),
+  guardAllowedTopics: z.string().trim().max(4000).nullable().optional(),
+  guardAvoidTopics: z.string().trim().max(4000).nullable().optional(),
+  guardOffTopicReply: z.string().trim().max(500).nullable().optional(),
 });
 export type UpdateAiSettingsInput = z.infer<typeof updateAiSettingsSchema>;
 
@@ -205,4 +212,53 @@ export interface AiSettingsDto {
   ownerAlertPhone: string | null;
   dailySummaryEnabled: boolean;
   dailySummaryTime: string;
+  guardEnabled: boolean;
+  guardStrictness: 'strict' | 'relaxed';
+  guardSummary: string | null;
+  guardAllowedTopics: string | null;
+  guardAvoidTopics: string | null;
+  guardOffTopicReply: string | null;
+  /** Reply customers get when the owner has not written one (English example). */
+  guardDefaultReply: string;
+}
+
+export const testGuardSchema = z.object({
+  message: z.string().trim().min(1).max(2000),
+  previous: z.string().trim().max(1000).optional(),
+});
+export type TestGuardInput = z.infer<typeof testGuardSchema>;
+
+export interface TestGuardResultDto {
+  allowed: boolean;
+  /** Plain-language verdict shown to the owner. */
+  verdict: string;
+  /** The polite reply the customer would get when blocked. */
+  reply: string | null;
+}
+
+export interface GuardSuggestionDto {
+  summary: string;
+  allowedTopics: string;
+  avoidTopics: string;
+}
+
+/** Platform-wide topic protection defaults (super admin). Businesses can override on/off, strictness and reply. */
+export const guardDefaultsSchema = z.object({
+  enabled: z.boolean(),
+  strictness: z.enum(['strict', 'relaxed']),
+  maxMessageLength: z.number().int().min(100).max(10000),
+  messagesPerHour: z.number().int().min(5).max(500),
+  strikeLimit: z.number().int().min(1).max(20),
+  muteMinutes: z.number().int().min(5).max(1440),
+  offTopicReply: z.string().trim().max(500).nullable(),
+});
+export type GuardDefaultsInput = z.infer<typeof guardDefaultsSchema>;
+
+export interface GuardTotalsDto {
+  periodDays: number;
+  /** Counts only. No message text is ever stored. */
+  byKind: Record<string, number>;
+  total: number;
+  businessesProtected: number;
+  businessesWithBlocks: number;
 }

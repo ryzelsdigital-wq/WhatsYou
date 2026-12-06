@@ -2,13 +2,23 @@ import { Job, Queue, Worker } from '@replymate/database';
 import type { ConnectionOptions } from '@replymate/database';
 import type { MemoryRedis as Redis } from '@replymate/database';
 import {
+  buildGuardScope,
+  checkCustomerMessage,
+  createChatProvider,
   createRedactedLogger,
   createTranscriptionProvider,
+  detectLanguage,
   estimateTokenCostMicros,
   evaluateBusinessHours,
+  loadGuardDefaults,
   ObjectStorageService,
+  offTopicReply,
   PlatformLlmKeys,
   RagPipelineService,
+  resolveGuardSettings,
+  tooLongReply,
+  type GuardEventKind,
+  type LlmClient,
 } from '@replymate/core';
 import { getRawPrismaClient, PrismaClient, runWithTenantContext } from '@replymate/database';
 import {
@@ -33,6 +43,8 @@ export interface IncomingWorkerDeps {
   ragService: Pick<RagPipelineService, 'generateGroundedReply' | 'generateHandoffAlert'>;
   platformKeys: PlatformLlmKeys;
   appUrl: string;
+  /** Optional client for the topic check (tests); defaults to the business's AI provider. */
+  guardClient?: Pick<LlmClient, 'chatComplete'>;
 }
 
 function getPeriodKey(date = new Date()): string {
@@ -470,6 +482,165 @@ export async function processIncomingWhatsAppMessage(
       return { status: 'MEDIA_HANDOFF', conversationId: conversation.id, bubblesQueued: 1 };
     }
 
+    // 6b. Topic protection and spam limits (before any AI quota or main AI call).
+    // Records keep only counts and basic info, never message text.
+    const guardDefaults = await loadGuardDefaults(prisma);
+    const guardCfg = resolveGuardSettings(guardDefaults, settings);
+    const recordGuard = async (kind: GuardEventKind, source: string, language?: string) => {
+      await prisma.guardEvent
+        .create({ data: { tenantId, conversationId: conversation.id, kind, source, language: language ?? null } })
+        .catch(() => {});
+    };
+    const sendFixedReply = async (text: string, correlation: string) => {
+      const msg = await prisma.message.create({
+        data: {
+          tenantId,
+          conversationId: conversation.id,
+          direction: 'OUTBOUND',
+          senderType: 'AI',
+          messageType: 'TEXT',
+          content: text,
+          status: 'QUEUED',
+          aiModelUsed: 'guard',
+        },
+      });
+      await prisma.conversation.update({
+        where: { id: conversation.id },
+        data: { lastMessageAt: new Date(), lastMessagePreview: text.slice(0, 140) },
+      });
+      await deps.outgoingQueue.add('wa-outbound', {
+        tenantId,
+        remoteJid: payload.remoteJid,
+        text,
+        isOwnerSystemAlert: false,
+        correlationId: `${correlation}_${msg.id}`,
+        messageId: msg.id,
+        conversationId: conversation.id,
+      });
+      await publishInboxEvent(deps.redis, tenantId, conversation.id, 'message');
+    };
+    const guardLang = detectLanguage(queryText);
+
+    if (queryText.length > guardDefaults.maxMessageLength) {
+      await recordGuard('TOO_LONG', 'limits', guardLang);
+      await sendFixedReply(tooLongReply(tenant.businessName, guardLang), 'guard_long');
+      return { status: 'GUARD_TOO_LONG', conversationId: conversation.id, bubblesQueued: 1 };
+    }
+
+    if (conversation.aiMutedUntil && conversation.aiMutedUntil > new Date()) {
+      return { status: 'GUARD_MUTED', conversationId: conversation.id };
+    }
+
+    const inboundLastHour = await prisma.message.count({
+      where: {
+        tenantId,
+        conversationId: conversation.id,
+        direction: 'INBOUND',
+        createdAt: { gte: new Date(Date.now() - 60 * 60 * 1000) },
+      },
+    });
+    if (inboundLastHour > guardDefaults.messagesPerHour) {
+      // Record once when the limit is crossed, not for every spam message
+      if (inboundLastHour === guardDefaults.messagesPerHour + 1) {
+        await recordGuard('RATE_LIMITED', 'limits', guardLang);
+      }
+      return { status: 'GUARD_RATE_LIMITED', conversationId: conversation.id };
+    }
+
+    if (guardCfg.enabled) {
+      const knowledgeTitles = (
+        await prisma.document.findMany({
+          where: { tenantId, status: 'READY' },
+          select: { title: true },
+          orderBy: { createdAt: 'desc' },
+          take: 15,
+        })
+      ).map((d) => d.title);
+      const scope = buildGuardScope({
+        businessName: tenant.businessName,
+        businessDescription: tenant.businessDescription,
+        primaryGoal: settings.primaryGoal,
+        customInstructions: settings.customInstructions,
+        guardSummary: settings.guardSummary,
+        guardAllowedTopics: settings.guardAllowedTopics,
+        guardAvoidTopics: settings.guardAvoidTopics,
+        strictness: guardCfg.strictness,
+        knowledgeTitles,
+      });
+      let guardClient: Pick<LlmClient, 'chatComplete'> | null = deps.guardClient ?? null;
+      if (!guardClient) {
+        try {
+          guardClient = createChatProvider(settings, platformKeys);
+        } catch {
+          guardClient = null;
+        }
+      }
+      const decision = await checkCustomerMessage({
+        message: queryText,
+        history,
+        scope,
+        client: guardClient,
+        model: settings.chatModel,
+      });
+
+      if (decision.usage) {
+        const guardCost = estimateTokenCostMicros({
+          model: decision.usage.model,
+          tokensInput: decision.usage.tokensInput,
+          tokensOutput: decision.usage.tokensOutput,
+        });
+        await prisma.aiUsageLog
+          .create({
+            data: {
+              tenantId,
+              conversationId: conversation.id,
+              provider: settings.provider,
+              model: decision.usage.model,
+              operation: 'GUARD',
+              tokensInput: decision.usage.tokensInput,
+              tokensOutput: decision.usage.tokensOutput,
+              costMicros: guardCost,
+              usedOwnKey: settings.useOwnApiKey,
+            },
+          })
+          .catch(() => {});
+      }
+
+      if (!decision.allowed) {
+        await recordGuard(decision.eventKind ?? 'OFF_TOPIC', decision.source, decision.language);
+
+        // Repeated off-topic messages within an hour pause AI replies for this customer
+        const now = new Date();
+        const withinWindow = conversation.guardStrikeAt && now.getTime() - conversation.guardStrikeAt.getTime() < 60 * 60 * 1000;
+        const strikes = (withinWindow ? conversation.guardStrikes : 0) + 1;
+        const mute = strikes >= guardDefaults.strikeLimit;
+        await prisma.conversation.update({
+          where: { id: conversation.id },
+          data: mute
+            ? { guardStrikes: 0, guardStrikeAt: null, aiMutedUntil: new Date(now.getTime() + guardDefaults.muteMinutes * 60 * 1000) }
+            : { guardStrikes: strikes, guardStrikeAt: now },
+        });
+        if (mute) await recordGuard('MUTED', 'limits', decision.language);
+
+        await sendFixedReply(
+          offTopicReply({
+            businessName: tenant.businessName,
+            language: decision.language,
+            customReply: settings.guardOffTopicReply,
+            platformReply: guardDefaults.offTopicReply,
+          }),
+          'guard',
+        );
+        return { status: 'GUARD_BLOCKED', conversationId: conversation.id, bubblesQueued: 1 };
+      }
+
+      if (conversation.guardStrikes > 0) {
+        await prisma.conversation
+          .update({ where: { id: conversation.id }, data: { guardStrikes: 0, guardStrikeAt: null } })
+          .catch(() => {});
+      }
+    }
+
     // 7. Atomically verify and consume monthly AI reply quota
     const monthlyLimit = tenant.overrideMonthlyReplies ?? tenant.plan.monthlyReplies;
     const quotaOutcome = await prisma.$transaction(async (tx) => {
@@ -559,6 +730,10 @@ export async function processIncomingWhatsAppMessage(
       platformKeys,
       prisma,
     });
+
+    if (ragOutput.guardFiltered) {
+      await recordGuard('OUTPUT_FILTERED', 'output', detectLanguage(queryText));
+    }
 
     const bubbles = ragOutput.messages.slice(0, 3);
     const chunkIds = ragOutput.sources.map((s) => s.chunkId);

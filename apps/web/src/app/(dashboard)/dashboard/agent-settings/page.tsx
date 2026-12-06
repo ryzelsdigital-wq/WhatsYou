@@ -28,8 +28,9 @@ import { Segmented } from '@/components/ui/segmented';
 import { Switch } from '@/components/ui/switch';
 import { ApiError, apiFetch } from '@/lib/api-client';
 import { cn } from '@/lib/utils';
+import { TopicProtection, type TopicSettings } from '@/components/assistant/topic-protection';
 
-interface AiSettingsState {
+interface AiSettingsState extends TopicSettings {
   provider: 'OPENAI' | 'GEMINI' | 'ANTHROPIC';
   chatModel: string;
   useOwnApiKey: boolean;
@@ -222,6 +223,12 @@ export default function AgentSettingsPage() {
           ownerAlertPhone: settings.ownerAlertPhone?.trim() || null,
           dailySummaryEnabled: settings.dailySummaryEnabled,
           dailySummaryTime: settings.dailySummaryTime || '20:00',
+          guardEnabled: settings.guardEnabled,
+          guardStrictness: settings.guardStrictness,
+          guardSummary: settings.guardSummary?.trim() || null,
+          guardAllowedTopics: settings.guardAllowedTopics?.trim() || null,
+          guardAvoidTopics: settings.guardAvoidTopics?.trim() || null,
+          guardOffTopicReply: settings.guardOffTopicReply?.trim() || null,
         }),
       });
       setSettings(updated);
@@ -422,6 +429,8 @@ export default function AgentSettingsPage() {
               />
             </ListRow>
           </ListGroup>
+
+          <TopicProtection value={settings} onChange={(k, v) => set(k, v as AiSettingsState[typeof k])} />
 
           <ListGroup
             title="Opening hours"

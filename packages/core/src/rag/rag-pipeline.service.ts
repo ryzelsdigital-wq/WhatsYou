@@ -11,6 +11,14 @@ import { createChatProvider, createEmbeddingProvider, PlatformLlmKeys } from '..
 import { extractJsonFromText } from '../llm/llm.types';
 import { estimateTokenCostMicros } from '../llm/pricing';
 import { renderPromptTemplate } from '../prompts/prompt-loader';
+import { loadGuardDefaults } from '../guard/guard-config';
+import {
+  createCanary,
+  detectLanguage,
+  filterAssistantReply,
+  offTopicReply,
+  platformRulesPrompt,
+} from '../guard/topic-guard';
 
 const structuredReplySchema = z.object({
   messages: z.array(z.string().trim().min(1)).min(1).max(3),
@@ -48,6 +56,8 @@ export interface RunRagReplyOutput extends TestBotResponseDto {
   providerUsed: 'OPENAI' | 'GEMINI' | 'ANTHROPIC';
   usedOwnKey: boolean;
   usageRecords: RagUsageRecord[];
+  /** Set when the reply check replaced the AI's answer (code or leaked instructions). */
+  guardFiltered?: 'code' | 'leak';
 }
 
 const GREETING_PATTERNS = [
@@ -122,6 +132,21 @@ export class RagPipelineService {
       ]);
 
       const chatClient = createChatProvider(settings, params.platformKeys);
+      // Non-removable platform rules + reply check (independent of the owner's settings)
+      const guardDefaults = await loadGuardDefaults(rawPrisma);
+      const canary = createCanary();
+      const safeReply = offTopicReply({
+        businessName: tenant.businessName,
+        language: detectLanguage(params.query),
+        customReply: settings.guardOffTopicReply,
+        platformReply: guardDefaults.offTopicReply,
+      });
+      const platformRules = platformRulesPrompt({
+        businessName: tenant.businessName,
+        agentName: settings.agentName,
+        offTopicReply: safeReply,
+        canary,
+      });
       const usageRecords: RagUsageRecord[] = [];
       let totalInput = 0;
       let totalOutput = 0;
@@ -237,7 +262,7 @@ export class RagPipelineService {
               messages: [
                 {
                   role: 'system',
-                  content: `You are ${settings.agentName}, representing ${tenant.businessName}. Tone: ${settings.tone}. Emoji policy: ${settings.emojiPolicy}. Reply warmly to the customer's greeting or small talk in 1-2 short sentences (under 35 words) in their language/script, and ask how you can help them today regarding ${settings.primaryGoal}.${ownerPromptNote} Do not invent any prices or policies.`,
+                  content: `You are ${settings.agentName}, representing ${tenant.businessName}. Tone: ${settings.tone}. Emoji policy: ${settings.emojiPolicy}. Reply warmly to the customer's greeting or small talk in 1-2 short sentences (under 35 words) in their language/script, and ask how you can help them today regarding ${settings.primaryGoal}.${ownerPromptNote} Do not invent any prices or policies.\n\n${platformRules}`,
                 },
                 { role: 'user', content: params.query },
               ],
@@ -266,10 +291,12 @@ export class RagPipelineService {
             // Fall back to deterministic friendly greeting without locking conversation
           }
 
+          const greetingChecked = filterAssistantReply({ messages: [greetingReply], canary, replacement: safeReply, businessName: tenant.businessName });
           const estimatedCostMicros = usageRecords.reduce((sum, r) => sum + r.costMicros, 0);
           return {
             rewrittenQuery: searchQuery,
-            messages: [greetingReply],
+            messages: greetingChecked.messages,
+            ...(greetingChecked.replaced ? { guardFiltered: greetingChecked.reason } : {}),
             handoff: false,
             handoffReason: '',
             confidence: 0.95,
@@ -374,8 +401,10 @@ export class RagPipelineService {
         model: settings.chatModel,
         temperature: settings.temperature,
         jsonMode: true,
+        maxTokens: 500,
         messages: [
           { role: 'system', content: systemPrompt },
+          { role: 'system', content: platformRules },
           ...historyMessages,
           { role: 'user', content: params.query },
         ],
@@ -434,10 +463,16 @@ export class RagPipelineService {
         });
       }
 
+      const checked = filterAssistantReply({ messages: parsedReply.messages, canary, replacement: safeReply, businessName: tenant.businessName });
+      if (checked.replaced) {
+        parsedReply = { messages: checked.messages, handoff: false, handoff_reason: '', confidence: 1 };
+      }
+
       const estimatedCostMicros = usageRecords.reduce((sum, r) => sum + r.costMicros, 0);
       return {
         rewrittenQuery: searchQuery,
-        messages: parsedReply.messages,
+        messages: checked.messages,
+        ...(checked.replaced ? { guardFiltered: checked.reason } : {}),
         handoff: parsedReply.handoff,
         handoffReason: parsedReply.handoff_reason,
         confidence: parsedReply.confidence,
@@ -520,7 +555,7 @@ export class RagPipelineService {
     }
 
     return {
-      alertText: `Human reply needed for ${params.customerLabel} (${params.businessName}). Reason: ${params.handoffReason || 'Needs team confirmation'}. Please check your ReplyMate Inbox.`,
+      alertText: `Human reply needed for ${params.customerLabel} (${params.businessName}). Reason: ${params.handoffReason || 'Needs team confirmation'}. Please check your Ryzels Inbox.`,
       usageRecord: null,
     };
   }
