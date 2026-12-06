@@ -320,6 +320,11 @@ export class WhatsAppSessionManager {
       });
     });
 
+    // Names saved in the owner's phone contacts (synced to linked devices by WhatsApp)
+    sock.ev.on('contacts.upsert', (contacts) => void this.applySavedContactNames(tenantId, contacts));
+    sock.ev.on('contacts.update', (contacts) => void this.applySavedContactNames(tenantId, contacts));
+    sock.ev.on('messaging-history.set', ({ contacts }) => void this.applySavedContactNames(tenantId, contacts));
+
     sock.ev.on('connection.update', (update) => {
       void this.handleConnectionUpdate(managed, update);
     });
@@ -749,6 +754,57 @@ export class WhatsAppSessionManager {
       logger.warn(
         { tenantId, errMessage: err instanceof Error ? err.message : 'LID backfill failed' },
         'Failed to backfill LID phone numbers',
+      );
+    }
+  }
+
+  /**
+   * Stores contact names saved in the owner's phone and applies them to existing
+   * leads, so chats show "Faisal" (saved) instead of the customer's own profile name.
+   */
+  private async applySavedContactNames(
+    tenantId: string,
+    contacts: Array<{ id?: string | null; lid?: string | null; phoneNumber?: string | null; name?: string | null }>,
+  ): Promise<void> {
+    const named = contacts.filter((c) => typeof c.name === 'string' && c.name.trim().length > 0);
+    if (named.length === 0) return;
+    try {
+      for (let i = 0; i < named.length; i += 200) {
+        const batch = named.slice(i, i + 200);
+        const rows = batch.flatMap((c) => {
+          const name = c.name!.trim().slice(0, 255);
+          return [c.id, c.lid, c.phoneNumber]
+            .filter((j): j is string => typeof j === 'string' && j.includes('@'))
+            .map((jid) => ({ tenantId, jid, name }));
+        });
+        if (rows.length === 0) continue;
+        await this.rawPrisma.$transaction([
+          this.rawPrisma.whatsAppSavedName.deleteMany({
+            where: { tenantId, jid: { in: rows.map((r) => r.jid) } },
+          }),
+          this.rawPrisma.whatsAppSavedName.createMany({ data: rows, skipDuplicates: true }),
+        ]);
+
+        for (const c of batch) {
+          const name = c.name!.trim().slice(0, 255);
+          const jids = [c.id, c.lid, c.phoneNumber].filter((j): j is string => typeof j === 'string' && j.includes('@'));
+          const pn = jids.find((j) => j.endsWith('@s.whatsapp.net'));
+          await this.rawPrisma.lead.updateMany({
+            where: {
+              tenantId,
+              OR: [
+                { conversation: { remoteJid: { in: jids } } },
+                ...(pn ? [{ phoneNumber: extractPhoneFromJid(pn) }] : []),
+              ],
+            },
+            data: { name, contactName: name },
+          });
+        }
+      }
+    } catch (err) {
+      logger.warn(
+        { tenantId, errMessage: err instanceof Error ? err.message : 'saved name sync failed' },
+        'Failed to apply saved contact names',
       );
     }
   }

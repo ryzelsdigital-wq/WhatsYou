@@ -144,6 +144,14 @@ export async function processIncomingWhatsAppMessage(
 
     // 3. Upsert Lead + Conversation and store inbound Message atomically
     const { lead, conversation } = await prisma.$transaction(async (tx) => {
+      const savedContact = await tx.whatsAppSavedName.findFirst({
+        where: {
+          tenantId,
+          jid: { in: [payload.remoteJid, `${payload.phoneNumber}@s.whatsapp.net`] },
+        },
+        select: { name: true },
+      });
+
       // Match the lead through the existing chat first (stable remoteJid), so a
       // contact first stored under a WhatsApp LID gets its real number corrected.
       const existingConv = await tx.conversation.findUnique({
@@ -186,7 +194,8 @@ export async function processIncomingWhatsAppMessage(
             data: {
               tenantId,
               phoneNumber: payload.phoneNumber,
-              name: payload.pushName,
+              name: savedContact?.name ?? payload.pushName,
+              contactName: savedContact?.name ?? null,
               source: 'WHATSAPP',
               lastMessageAt: messageDate,
             },

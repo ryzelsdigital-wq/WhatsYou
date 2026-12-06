@@ -91,7 +91,8 @@ export async function processLeadExtractionJob(
       await tx.lead.update({
         where: { id: lead.id },
         data: {
-          name: extracted.merged.name,
+          // A name saved in the owner's contacts always wins over a guessed name
+          name: lead.contactName ? lead.name : extracted.merged.name,
           city: extracted.merged.city,
           interest: extracted.merged.interest,
           budget: extracted.merged.budget,

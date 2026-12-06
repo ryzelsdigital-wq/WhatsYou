@@ -1,5 +1,5 @@
 generator client {
-  provider        = "prisma-client-js"
+  provider = "prisma-client-js"
 }
 
 // Hostinger MySQL / MariaDB. Embeddings are stored as float32 binary and
@@ -527,6 +527,17 @@ model WhatsAppContact {
   @@index([tenantId, phoneNumber])
 }
 
+/// Names the business owner saved in their phone's contacts, synced from WhatsApp.
+model WhatsAppSavedName {
+  id        String   @id @default(cuid())
+  tenantId  String   @db.VarChar(191)
+  jid       String   @db.VarChar(191) // phone JID or LID
+  name      String   @db.VarChar(255)
+  updatedAt DateTime @updatedAt
+
+  @@unique([tenantId, jid])
+}
+
 model WhatsAppDailyQuota {
   id          String   @id @default(cuid())
   tenantId    String
@@ -640,6 +651,7 @@ model Lead {
 
   phoneNumber    String
   name           String?    @db.MediumText
+  contactName    String?    @db.VarChar(255) // name saved in the business owner's WhatsApp contacts
   city           String?    @db.MediumText
   interest       String?    @db.MediumText
   budget         String?    @db.MediumText

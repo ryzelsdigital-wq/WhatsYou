@@ -78,6 +78,9 @@ function createBaseDeps(overrides?: {
       update: vi.fn(async () => ({ id: 'lead-1', name: 'Bilal' })),
       create: vi.fn(async () => ({ id: 'lead-1', name: 'Bilal' })),
     },
+    whatsAppSavedName: {
+      findFirst: vi.fn(async () => null),
+    },
     conversation: {
       findUnique: vi.fn(async () => null),
       upsert: vi.fn(async () => ({
