@@ -429,20 +429,30 @@ export default function KnowledgeBasePage() {
                     return (
                       <div key={doc.id} className="rounded-lg border p-3.5">
                         <div className="flex flex-wrap items-start justify-between gap-2">
-                          <div className="flex items-start gap-2.5">
-                            <FileText className="mt-0.5 h-4 w-4 text-muted-foreground" />
-                            <div>
-                              <div className="flex items-center gap-2">
-                                <span className="font-medium">{doc.title}</span>
+                          <div className="flex min-w-0 flex-1 basis-64 items-start gap-2.5">
+                            <FileText className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="break-words font-medium">{doc.title}</span>
                                 <Badge variant={badge.variant}>{badge.label}</Badge>
                                 <Badge variant="outline">{doc.sourceType}</Badge>
                               </div>
                               <p className="mt-1 text-xs text-muted-foreground">
                                 {doc.chunkCount} chunks &bull; {doc.pagesCrawled} page(s)
-                                {doc.sourceUrl ? ` • ${doc.sourceUrl}` : ''}
                               </p>
+                              {doc.sourceUrl && (
+                                <a
+                                  href={doc.sourceUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  title={doc.sourceUrl}
+                                  className="mt-0.5 block truncate text-xs text-muted-foreground hover:text-foreground hover:underline"
+                                >
+                                  {displayUrl(doc.sourceUrl)}
+                                </a>
+                              )}
                               {doc.errorMessage && (
-                                <p className="mt-1 text-xs text-destructive">{doc.errorMessage}</p>
+                                <p className="mt-1 break-words text-xs text-destructive">{doc.errorMessage}</p>
                               )}
                             </div>
                           </div>
@@ -648,4 +658,15 @@ export default function KnowledgeBasePage() {
       </div>
     </div>
   );
+}
+
+/** Short readable form of a source link: host and path, without tracking parameters. */
+function displayUrl(url: string): string {
+  try {
+    const u = new URL(url);
+    const path = u.pathname === '/' ? '' : u.pathname.replace(/\/$/, '');
+    return u.host.replace(/^www\./, '') + path;
+  } catch {
+    return url;
+  }
 }
