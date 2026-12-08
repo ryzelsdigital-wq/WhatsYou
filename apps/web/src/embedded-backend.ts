@@ -40,4 +40,27 @@ export async function startEmbeddedBackend(): Promise<void> {
   })();
 
   await Promise.all([api, worker]);
+  startKeepAlive();
+}
+
+/**
+ * Hostinger's web server stops a Node.js app after 5 minutes without requests
+ * ("lsnode: no request in 300 seconds, exit"), which would also stop WhatsApp replies.
+ * Pinging our own public URL every 4 minutes keeps the app, and the bot, awake.
+ */
+function startKeepAlive(): void {
+  const base = (process.env.APP_URL || process.env.NEXT_PUBLIC_APP_URL || '').replace(/\/+$/, '');
+  if (!/^https?:\/\//.test(base) || /localhost|127\.0\.0\.1/.test(base)) {
+    console.info('[replymate] Keep-alive off: APP_URL is not a public address');
+    return;
+  }
+  const ping = () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15_000);
+    fetch(`${base}/api/v1/health`, { signal: controller.signal, headers: { 'user-agent': 'ryzels-keepalive' } })
+      .catch(() => {})
+      .finally(() => clearTimeout(timer));
+  };
+  setInterval(ping, 4 * 60 * 1000);
+  console.info('[replymate] Keep-alive on');
 }

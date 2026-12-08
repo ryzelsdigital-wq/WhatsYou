@@ -342,6 +342,23 @@ describe('Phase 4 Incoming AI Reply Pipeline', () => {
     });
   });
 
+  it('a greeting with a low self-rated confidence does not hand the chat to the team', async () => {
+    const ctx = createBaseDeps({
+      ragResult: { messages: ['Hello! How can I help?'], handoff: false, handoffReason: '', confidence: 0, usedFallback: false },
+    });
+    const res = await processIncomingWhatsAppMessage(ctx.deps, { ...sampleInbound, text: 'Hi' });
+    expect(res.status).toBe('AI_REPLIED');
+    expect(ctx.getConvMode()).toBe('AI');
+  });
+
+  it('a real question with low confidence still goes to the team', async () => {
+    const ctx = createBaseDeps({
+      ragResult: { messages: ['Let me check.'], handoff: false, handoffReason: '', confidence: 0.1, usedFallback: false },
+    });
+    const res = await processIncomingWhatsAppMessage(ctx.deps, { ...sampleInbound, text: 'Do you ship to Dubai?' });
+    expect(res.status).toBe('AI_REPLIED_WITH_HANDOFF');
+  });
+
   describe('Topic protection', () => {
     const fakeGuard = (label: string) => ({
       chatComplete: vi.fn(async () => ({
@@ -500,6 +517,22 @@ describe('Phase 4 Incoming AI Reply Pipeline', () => {
       (ctx.prismaMock.message as { count: ReturnType<typeof vi.fn> }).count.mockResolvedValue(5);
       const res = await processIncomingWhatsAppMessage(ctx.deps, msg('Menu', 1));
       expect(res.status).toBe('FLOW_REPLIED');
+    });
+
+    it('a keyword wakes an automatically handed-off chat and starts the flow', async () => {
+      const ctx = createBaseDeps({ flows: [flow({ trigger: 'KEYWORD' })], conversationMode: 'HUMAN' });
+      (ctx.prismaMock.message as { count: ReturnType<typeof vi.fn> }).count.mockResolvedValue(0);
+      const res = await processIncomingWhatsAppMessage(ctx.deps, msg('Menu', 1));
+      expect(res.status).toBe('FLOW_REPLIED');
+      expect(ctx.getConvMode()).toBe('AI');
+    });
+
+    it('a keyword does not interrupt a team member who replied recently', async () => {
+      const ctx = createBaseDeps({ flows: [flow({ trigger: 'KEYWORD' })], conversationMode: 'HUMAN' });
+      (ctx.prismaMock.message as { count: ReturnType<typeof vi.fn> }).count.mockResolvedValue(2);
+      const res = await processIncomingWhatsAppMessage(ctx.deps, msg('Menu', 1));
+      expect(res.status).toBe('HUMAN_MODE_SKIPPED');
+      expect(ctx.getConvMode()).toBe('HUMAN');
     });
 
     it('disabled flows do nothing', async () => {

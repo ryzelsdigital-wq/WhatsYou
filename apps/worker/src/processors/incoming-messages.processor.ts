@@ -11,6 +11,8 @@ import {
   estimateTokenCostMicros,
   evaluateBusinessHours,
   loadGuardDefaults,
+  matchesKeyword,
+  precheckMessage,
   ObjectStorageService,
   offTopicReply,
   PlatformLlmKeys,
@@ -300,6 +302,34 @@ export async function processIncomingWhatsAppMessage(
         )
         .catch(() => {});
     };
+
+    // 4a. A flow keyword hands an automatically handed-off chat back to the assistant,
+    // unless a team member has replied in the last 30 minutes (they're actively talking).
+    if (conversation.mode === 'HUMAN' && settings.autoReplyEnabled && payload.text.trim()) {
+      const keywordFlows = await prisma.flow.findMany({
+        where: { tenantId, enabled: true, trigger: 'KEYWORD' },
+        select: { keywords: true },
+      });
+      if (keywordFlows.some((f) => matchesKeyword(payload.text, f.keywords))) {
+        const recentTeamReplies = await prisma.message.count({
+          where: {
+            tenantId,
+            conversationId: conversation.id,
+            direction: 'OUTBOUND',
+            senderType: 'HUMAN_AGENT',
+            createdAt: { gte: new Date(Date.now() - 30 * 60 * 1000) },
+          },
+        });
+        if (recentTeamReplies === 0) {
+          await prisma.conversation.update({
+            where: { id: conversation.id },
+            data: { mode: 'AI', aiResumedAt: new Date(), handoffReason: null },
+          });
+          conversation.mode = 'AI';
+          await publishInboxEvent(deps.redis, tenantId, conversation.id, 'resume_ai');
+        }
+      }
+    }
 
     // 4. Respect HUMAN takeover mode or paused auto-reply
     if (conversation.mode === 'HUMAN' || !settings.autoReplyEnabled) {
@@ -876,7 +906,8 @@ export async function processIncomingWhatsAppMessage(
       const needsHandoff =
         ragOutput.handoff ||
         ragOutput.usedFallback ||
-        ragOutput.confidence < settings.minConfidenceThreshold;
+        // Greetings and thanks never need a person just because the model rated itself low
+        (ragOutput.confidence < settings.minConfidenceThreshold && precheckMessage(queryText)?.label !== 'GREETING');
 
       if (needsHandoff) {
         await triggerHandoff({
