@@ -27,7 +27,7 @@ import { Switch } from '@/components/ui/switch';
 import { ApiError, apiFetch } from '@/lib/api-client';
 import { cn } from '@/lib/utils';
 
-const ADDABLE: FlowNodeType[] = ['message', 'menu', 'question', 'condition', 'tag', 'wait', 'handoff', 'ai'];
+const ADDABLE: FlowNodeType[] = ['message', 'menu', 'question', 'form', 'webhook', 'condition', 'tag', 'wait', 'handoff', 'ai'];
 
 function newId(prefix: string): string {
   return `${prefix}${Math.random().toString(36).slice(2, 8)}`;
@@ -47,6 +47,17 @@ function defaultData(type: FlowNodeType): FlowNode['data'] {
       return { tag: '' };
     case 'wait':
       return { amount: 2, unit: 'hours', cancelOnReply: true };
+    case 'form':
+      return {
+        intro: '',
+        fields: [
+          { id: newId('f'), label: 'What’s your name?', key: 'name', type: 'text', required: true, saveTo: 'name' },
+          { id: newId('f'), label: 'What’s your email?', key: 'email', type: 'email', required: true, saveTo: null },
+        ],
+        doneText: 'Thank you! We’ve got your details.',
+      };
+    case 'webhook':
+      return { method: 'POST', url: '', headers: [], body: [], includeAll: true };
     case 'handoff':
       return { text: '' };
     default:
@@ -133,6 +144,17 @@ function Editor({ flow }: { flow: FlowDto }) {
   }, [dirty]);
 
   const selected = nodes.find((n) => n.id === selectedId) ?? null;
+  // Names collected by forms and questions, offered as {{name}} in webhooks
+  const availableKeys = useMemo(() => {
+    const keys = new Set<string>();
+    for (const n of nodes) {
+      const d = n.data as Record<string, unknown>;
+      if (n.type === 'form') for (const f of (d.fields as Array<{ key: string }>) ?? []) keys.add(f.key);
+      if (n.type === 'question' && d.saveTo === 'variable' && typeof d.variable === 'string' && d.variable) keys.add(d.variable);
+    }
+    for (const k of ['phone', 'name', 'city', 'interest', 'budget', 'last_answer', 'tags']) keys.delete(k);
+    return [...keys];
+  }, [nodes]);
   const selectedStep: FlowNode | null = selected ? (toGraph([selected], []).nodes[0] ?? null) : null;
 
   const onConnect = useCallback(
@@ -160,7 +182,7 @@ function Editor({ flow }: { flow: FlowDto }) {
 
     // Place it to the right of the selected step and connect a free plain exit
     const from = selected;
-    const singleExit = from && ['start', 'message', 'question', 'tag', 'wait'].includes(from.type);
+    const singleExit = from && ['start', 'message', 'question', 'form', 'tag', 'wait'].includes(from.type);
     if (from) position = { x: from.position.x + 330, y: from.position.y };
 
     setNodes((ns) => [
@@ -344,6 +366,7 @@ function Editor({ flow }: { flow: FlowDto }) {
             onDelete={deleteSelected}
             onRemoveOption={removeOption}
             trigger={trigger}
+            availableKeys={availableKeys}
             onTriggerChange={(t) => {
               setTrigger(t);
               touch();

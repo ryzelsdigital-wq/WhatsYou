@@ -5,6 +5,7 @@ import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
 import type { FlowNode, FlowNodeType } from '@replymate/shared';
 import {
   Bot,
+  ClipboardList,
   Clock3,
   FileText,
   GitBranch,
@@ -14,17 +15,20 @@ import {
   MessageSquareText,
   Play,
   Tag,
+  Webhook,
 } from 'lucide-react';
 import { IconTile } from '@/components/ui/list';
 import { cn } from '@/lib/utils';
 
-type Tone = 'blue' | 'green' | 'orange' | 'indigo' | 'pink' | 'gray' | 'teal';
+type Tone = 'blue' | 'green' | 'orange' | 'indigo' | 'pink' | 'gray' | 'teal' | 'purple' | 'yellow';
 
 export const NODE_META: Record<FlowNodeType, { label: string; hint: string; icon: typeof Play; tone: Tone }> = {
   start: { label: 'Start', hint: 'When the flow begins', icon: Play, tone: 'green' },
   message: { label: 'Message', hint: 'Send text, an image or a file', icon: MessageSquareText, tone: 'blue' },
   menu: { label: 'Menu', hint: 'Numbered choices', icon: ListOrdered, tone: 'indigo' },
   question: { label: 'Question', hint: 'Ask and save the answer', icon: HelpCircle, tone: 'teal' },
+  form: { label: 'Form', hint: 'Collect details one by one', icon: ClipboardList, tone: 'purple' },
+  webhook: { label: 'Webhook', hint: 'Send answers to another app', icon: Webhook, tone: 'yellow' },
   condition: { label: 'Condition', hint: 'Go one way or another', icon: GitBranch, tone: 'orange' },
   tag: { label: 'Tag', hint: 'Label the customer', icon: Tag, tone: 'pink' },
   wait: { label: 'Wait', hint: 'Pause, then follow up', icon: Clock3, tone: 'gray' },
@@ -241,7 +245,69 @@ export const AiNode = memo(({ selected }: NodeProps<CanvasNode>) => (
 ));
 AiNode.displayName = 'AiNode';
 
+const FIELD_TYPE_LABELS: Record<string, string> = {
+  text: 'Text',
+  number: 'Number',
+  email: 'Email',
+  phone: 'Phone',
+  choice: 'Choice',
+  yes_no: 'Yes / No',
+};
+export { FIELD_TYPE_LABELS };
+
+export const FormNode = memo(({ data, selected }: NodeProps<CanvasNode>) => {
+  const d = data as Extract<FlowNode, { type: 'form' }>['data'];
+  return (
+    <Shell type="form" selected={selected}>
+      {d.intro?.trim() && <Preview text={d.intro} empty="" />}
+      <ul className={cn('space-y-1', d.intro?.trim() && 'mt-2')}>
+        {d.fields.slice(0, 5).map((f) => (
+          <li key={f.id} className="flex items-center justify-between gap-2">
+            <span className="truncate text-foreground/85">{f.label}</span>
+            <span className="shrink-0 text-[0.6875rem] text-muted-foreground">{FIELD_TYPE_LABELS[f.type]}</span>
+          </li>
+        ))}
+        {d.fields.length > 5 && <li className="text-[0.75rem]">+{d.fields.length - 5} more</li>}
+      </ul>
+      <SingleExit />
+    </Shell>
+  );
+});
+FormNode.displayName = 'FormNode';
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return '';
+  }
+}
+
+export const WebhookNode = memo(({ data, selected }: NodeProps<CanvasNode>) => {
+  const d = data as Extract<FlowNode, { type: 'webhook' }>['data'];
+  const host = hostOf(d.url);
+  return (
+    <Shell type="webhook" selected={selected}>
+      <p className="flex items-center gap-1.5 text-foreground/85">
+        <span className="rounded-md bg-fill/15 px-1.5 py-0.5 text-[0.6875rem] font-semibold">{d.method}</span>
+        <span className="truncate">{host || 'Add the address'}</span>
+      </p>
+      <div className="mt-2.5">
+        <ExitRow id="success">
+          <span className="h-2 w-2 rounded-full bg-success" /> Sent
+        </ExitRow>
+        <ExitRow id="failed">
+          <span className="h-2 w-2 rounded-full bg-destructive" /> Failed
+        </ExitRow>
+      </div>
+    </Shell>
+  );
+});
+WebhookNode.displayName = 'WebhookNode';
+
 export const nodeTypes = {
+  form: FormNode,
+  webhook: WebhookNode,
   start: StartNode,
   message: MessageNode,
   menu: MenuNode,

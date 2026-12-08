@@ -1,6 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { flowGraphSchema, saveFlowSchema, starterFlowGraph, type FlowGraph } from '@replymate/shared';
+import { callWebhook } from '../src/flows/webhook';
 import {
+  buildWebhookRequest,
+  continueAfterWebhook,
+  renderTemplate,
+  templateValues,
+  validateFormAnswer,
   continueFlow,
   evaluateCondition,
   matchesKeyword,
@@ -174,5 +180,148 @@ describe('Keywords, conditions and validation', () => {
     const g = starterFlowGraph();
     expect(flowGraphSchema.safeParse({ ...g, edges: [...g.edges, { id: 'x', source: 'menu1', target: 'gone' }] }).success).toBe(false);
     expect(flowGraphSchema.safeParse({ ...g, nodes: g.nodes.filter((n) => n.type !== 'start') }).success).toBe(false);
+  });
+});
+
+describe('Form step', () => {
+  const formGraph = flowGraphSchema.parse({
+    nodes: [
+      { id: 's', type: 'start', position: { x: 0, y: 0 }, data: {} },
+      {
+        id: 'f',
+        type: 'form',
+        position: { x: 0, y: 0 },
+        data: {
+          intro: 'A few quick details please.',
+          fields: [
+            { id: 'a', label: 'Your name?', key: 'name', type: 'text', required: true, saveTo: 'name' },
+            { id: 'b', label: 'Your email?', key: 'email', type: 'email', required: true },
+            { id: 'c', label: 'Size?', key: 'size', type: 'choice', required: true, options: ['Small', 'Large'] },
+            { id: 'd', label: 'Need delivery?', key: 'delivery', type: 'yes_no', required: true },
+            { id: 'e', label: 'Any notes?', key: 'extra', type: 'text', required: false },
+          ],
+          doneText: 'Thanks!',
+        },
+      },
+      { id: 'w', type: 'webhook', position: { x: 0, y: 0 }, data: { method: 'POST', url: 'https://hooks.example.com/x', headers: [], body: [{ key: 'size_label', value: 'Size: {{size}}' }], includeAll: true } },
+      { id: 'ok', type: 'message', position: { x: 0, y: 0 }, data: { text: 'Booked!' } },
+      { id: 'bad', type: 'handoff', position: { x: 0, y: 0 }, data: { text: 'Our team will finish your booking.' } },
+    ],
+    edges: [
+      { id: '1', source: 's', target: 'f' },
+      { id: '2', source: 'f', target: 'w' },
+      { id: '3', source: 'w', target: 'ok', sourceHandle: 'success' },
+      { id: '4', source: 'w', target: 'bad', sourceHandle: 'failed' },
+    ],
+  });
+
+  it('asks each field in turn, re-asks invalid answers, saves answers, then reaches the webhook', () => {
+    const c: FlowContext = { lead: {}, tags: [], vars: {}, phone: '923001112233' };
+    const start = startFlow(formGraph, c);
+    expect(start.actions).toEqual([
+      { type: 'send', text: 'A few quick details please.' },
+      { type: 'send', text: 'Your name?' },
+    ]);
+    const run = { status: 'AWAITING' as const, currentNodeId: 'f' };
+
+    const r1 = continueFlow(formGraph, run, 'Faisal', c);
+    expect(r1.actions).toEqual([
+      { type: 'saveLead', field: 'name', value: 'Faisal' },
+      { type: 'send', text: 'Your email?' },
+    ]);
+
+    const bad = continueFlow(formGraph, run, 'faisal at gmail', c);
+    expect(bad.actions[0]).toMatchObject({ type: 'send', text: expect.stringContaining('email') });
+    expect(bad.status).toBe('AWAITING');
+
+    const r2 = continueFlow(formGraph, run, ' Faisal@Gmail.com ', c);
+    expect(c.vars.email).toBe('faisal@gmail.com');
+    expect(r2.actions[0]).toMatchObject({ text: 'Size?\n\n1️⃣ Small\n2️⃣ Large' });
+
+    continueFlow(formGraph, run, '2', c);
+    expect(c.vars.size).toBe('Large');
+    continueFlow(formGraph, run, 'haan', c);
+    expect(c.vars.delivery).toBe('Yes');
+
+    const done = continueFlow(formGraph, run, 'skip', c);
+    expect(c.vars.extra).toBeUndefined();
+    expect(done.actions).toEqual([{ type: 'send', text: 'Thanks!' }]);
+    expect(done.pendingWebhook).toEqual({ nodeId: 'w' });
+    expect(Object.keys(done.vars).some((k) => k.startsWith('__'))).toBe(false);
+
+    const node = formGraph.nodes.find((n) => n.id === 'w')!;
+    const req = buildWebhookRequest(node.data as never, c, new Date('2026-12-09T00:00:00Z'));
+    expect(req.payload).toMatchObject({
+      phone: '923001112233',
+      name: 'Faisal',
+      email: 'faisal@gmail.com',
+      size: 'Large',
+      delivery: 'Yes',
+      size_label: 'Size: Large',
+      submitted_at: '2026-12-09T00:00:00.000Z',
+    });
+
+    expect(continueAfterWebhook(formGraph, 'w', true, c).actions).toEqual([{ type: 'send', text: 'Booked!', media: null }]);
+    expect(continueAfterWebhook(formGraph, 'w', false, c).status).toBe('HANDOFF');
+  });
+
+  it('keeps the customer moving after three wrong answers', () => {
+    const c: FlowContext = { lead: {}, tags: [], vars: {} };
+    startFlow(formGraph, c);
+    const run = { status: 'AWAITING' as const, currentNodeId: 'f' };
+    continueFlow(formGraph, run, 'Ali', c);
+    continueFlow(formGraph, run, 'nope', c);
+    continueFlow(formGraph, run, 'still no', c);
+    const third = continueFlow(formGraph, run, 'no email', c);
+    expect(c.vars.email).toBe('no email');
+    expect(third.actions.at(-1)).toMatchObject({ text: expect.stringContaining('Size?') });
+  });
+
+  it.each([
+    ['phone', '+92 300 111-2233', '+923001112233'],
+    ['phone', '۰۳۰۰۱۱۱۲۲۳۳', '03001112233'],
+    ['phone', '123', null],
+    ['number', '1,500 rupees', '1500'],
+    ['number', 'abc', null],
+    ['yes_no', 'nahi', 'No'],
+    ['yes_no', 'maybe', null],
+  ] as const)('validates %s "%s"', (type, input, expected) => {
+    expect(validateFormAnswer({ id: 'x', label: 'q', key: 'k', type, required: true }, input)).toBe(expected);
+  });
+
+  it('webhook templates only expose real answers', () => {
+    const c: FlowContext = { lead: { name: 'Sara' }, tags: ['VIP'], vars: { __fi_f: '2', order: 'A-17' }, phone: '92300' };
+    expect(templateValues(c)).toEqual({ name: 'Sara', order: 'A-17', phone: '92300', tags: 'VIP' });
+    expect(renderTemplate('Hi {{name}}, order {{ order }} {{missing}}', templateValues(c))).toBe('Hi Sara, order A-17 ');
+    const get = buildWebhookRequest({ method: 'GET', url: 'https://x.io/h?ref={{order}}', headers: [], body: [], includeAll: false }, c);
+    expect(get.url).toBe('https://x.io/h?ref=A-17');
+  });
+
+  it('webhook graph validation needs https', () => {
+    const g = JSON.parse(JSON.stringify(formGraph)) as FlowGraph;
+    (g.nodes.find((n) => n.id === 'w')!.data as { url: string }).url = 'http://127.0.0.1/x';
+    expect(flowGraphSchema.safeParse(g).success).toBe(false);
+  });
+});
+
+describe('Webhook calls', () => {
+  it('blocks private addresses and plain http', async () => {
+    const fetchSpy = vi.fn();
+    const base = { method: 'POST' as const, headers: {}, payload: {} };
+    expect((await callWebhook({ ...base, url: 'https://127.0.0.1/x' }, fetchSpy)).ok).toBe(false);
+    expect((await callWebhook({ ...base, url: 'https://10.0.0.5/x' }, fetchSpy)).ok).toBe(false);
+    expect((await callWebhook({ ...base, url: 'http://93.184.216.34/x' }, fetchSpy)).ok).toBe(false);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('posts JSON to public https addresses and reads the status', async () => {
+    const fetchSpy = vi.fn(async () => new Response('', { status: 201 }));
+    const r = await callWebhook({ method: 'POST', url: 'https://93.184.216.34/hook', headers: { 'x-key': '1' }, payload: { a: 'b' } }, fetchSpy as never);
+    expect(r).toEqual({ ok: true, status: 201 });
+    const [, init] = fetchSpy.mock.calls[0] as unknown as [string, RequestInit];
+    expect(init.redirect).toBe('manual');
+    expect(init.body).toBe('{"a":"b"}');
+    const failing = vi.fn(async () => new Response('', { status: 500 }));
+    expect((await callWebhook({ method: 'POST', url: 'https://93.184.216.34/hook', headers: {}, payload: {} }, failing as never)).ok).toBe(false);
   });
 });

@@ -1,8 +1,16 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import { FLOW_LEAD_FIELDS, type FlowMedia, type FlowNode, type FlowTrigger } from '@replymate/shared';
-import { FileText, Loader2, Paperclip, Plus, Trash2, X } from 'lucide-react';
+import {
+  FLOW_LEAD_FIELDS,
+  FORM_FIELD_TYPES,
+  type FlowMedia,
+  type FlowNode,
+  type FlowTrigger,
+  type FormField,
+  type TestWebhookResultDto,
+} from '@replymate/shared';
+import { ChevronDown, ChevronUp, FileText, Loader2, Paperclip, Plus, Send, Trash2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input, Select, Textarea } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -10,7 +18,7 @@ import { Notice } from '@/components/ui/notice';
 import { Segmented } from '@/components/ui/segmented';
 import { Switch } from '@/components/ui/switch';
 import { ApiError, API_BASE, apiFetch } from '@/lib/api-client';
-import { FIELD_LABELS, KEYCAPS, NODE_META } from './flow-nodes';
+import { FIELD_LABELS, FIELD_TYPE_LABELS, KEYCAPS, NODE_META } from './flow-nodes';
 
 type AnyData = FlowNode['data'];
 
@@ -96,6 +104,228 @@ function MediaPicker({ media, onChange }: { media?: FlowMedia | null; onChange: 
   );
 }
 
+
+function toKey(label: string, taken: string[]): string {
+  const base =
+    label
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .replace(/^(\d)/, 'f_$1')
+      .slice(0, 30) || 'field';
+  let key = base;
+  for (let i = 2; taken.includes(key); i++) key = `${base}_${i}`;
+  return key;
+}
+
+function FormFieldsEditor({ fields, onChange }: { fields: FormField[]; onChange: (f: FormField[]) => void }) {
+  const update = (id: string, patch: Partial<FormField>) => onChange(fields.map((f) => (f.id === id ? { ...f, ...patch } : f)));
+  const move = (i: number, dir: -1 | 1) => {
+    const next = [...fields];
+    const [item] = next.splice(i, 1);
+    next.splice(i + dir, 0, item!);
+    onChange(next);
+  };
+  return (
+    <div className="space-y-3">
+      {fields.map((f, i) => (
+        <div key={f.id} className="space-y-2.5 rounded-xl border border-[hsl(var(--hairline))] p-3">
+          <div className="flex items-center gap-1">
+            <span className="flex-1 text-[0.75rem] font-medium text-muted-foreground">Field {i + 1}</span>
+            <label className="mr-1 flex items-center gap-1.5 text-[0.75rem] text-muted-foreground">
+              Required
+              <Switch aria-label="Required" checked={f.required} onCheckedChange={(v) => update(f.id, { required: v })} />
+            </label>
+            <button type="button" aria-label="Move up" disabled={i === 0} onClick={() => move(i, -1)} className="rounded-full p-1 text-muted-foreground hover:bg-fill/15 disabled:opacity-30">
+              <ChevronUp className="h-4 w-4" />
+            </button>
+            <button type="button" aria-label="Move down" disabled={i === fields.length - 1} onClick={() => move(i, 1)} className="rounded-full p-1 text-muted-foreground hover:bg-fill/15 disabled:opacity-30">
+              <ChevronDown className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              aria-label={`Remove field ${i + 1}`}
+              disabled={fields.length <= 1}
+              onClick={() => onChange(fields.filter((x) => x.id !== f.id))}
+              className="rounded-full p-1 text-muted-foreground hover:bg-fill/15 hover:text-destructive disabled:opacity-30"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <Input aria-label="Question" value={f.label} maxLength={300} placeholder="What’s your email?" onChange={(e) => update(f.id, { label: e.target.value })} />
+          <div className="flex gap-2">
+            <Select
+              aria-label="Answer type"
+              className="w-[7.75rem] shrink-0"
+              value={f.type}
+              onChange={(e) => update(f.id, { type: e.target.value as FormField['type'] })}
+            >
+              {FORM_FIELD_TYPES.map((t) => (
+                <option key={t} value={t}>
+                  {FIELD_TYPE_LABELS[t]}
+                </option>
+              ))}
+            </Select>
+            <Input
+              aria-label="Field name"
+              className="font-mono text-[0.8125rem]"
+              value={f.key}
+              maxLength={40}
+              onChange={(e) => update(f.id, { key: e.target.value.replace(/[^a-zA-Z0-9_]/g, '') })}
+            />
+          </div>
+          {f.type === 'choice' && (
+            <Input
+              aria-label="Choices"
+              value={(f.options ?? []).join(', ')}
+              placeholder="Small, Medium, Large"
+              onChange={(e) =>
+                update(f.id, { options: e.target.value.split(',').map((o) => o.trim()).filter(Boolean).slice(0, 10) })
+              }
+            />
+          )}
+          <Select
+            aria-label="Also save to"
+            value={f.saveTo ?? ''}
+            onChange={(e) => update(f.id, { saveTo: (e.target.value || null) as FormField['saveTo'] })}
+          >
+            <option value="">Don’t save on the lead</option>
+            {FLOW_LEAD_FIELDS.map((k) => (
+              <option key={k} value={k}>
+                Also save as lead {FIELD_LABELS[k]}
+              </option>
+            ))}
+          </Select>
+        </div>
+      ))}
+      {fields.length < 20 && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={() =>
+            onChange([
+              ...fields,
+              {
+                id: `f${Date.now().toString(36)}`,
+                label: '',
+                key: toKey(`field ${fields.length + 1}`, fields.map((x) => x.key)),
+                type: 'text',
+                required: true,
+                saveTo: null,
+              },
+            ])
+          }
+        >
+          <Plus className="h-4 w-4" /> Add field
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function PairsEditor({
+  pairs,
+  onChange,
+  keyPlaceholder,
+  valuePlaceholder,
+  addLabel,
+  max,
+}: {
+  pairs: Array<{ key: string; value: string }>;
+  onChange: (p: Array<{ key: string; value: string }>) => void;
+  keyPlaceholder: string;
+  valuePlaceholder: string;
+  addLabel: string;
+  max: number;
+}) {
+  return (
+    <div className="space-y-2">
+      {pairs.map((p, i) => (
+        <div key={i} className="flex items-center gap-2">
+          <Input
+            aria-label="Name"
+            className="w-[38%] font-mono text-[0.8125rem]"
+            value={p.key}
+            maxLength={100}
+            placeholder={keyPlaceholder}
+            onChange={(e) => onChange(pairs.map((x, j) => (j === i ? { ...x, key: e.target.value } : x)))}
+          />
+          <Input
+            aria-label="Value"
+            className="flex-1 font-mono text-[0.8125rem]"
+            value={p.value}
+            maxLength={1000}
+            placeholder={valuePlaceholder}
+            onChange={(e) => onChange(pairs.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)))}
+          />
+          <button
+            type="button"
+            aria-label="Remove"
+            className="rounded-full p-1.5 text-muted-foreground hover:bg-fill/15 hover:text-foreground"
+            onClick={() => onChange(pairs.filter((_, j) => j !== i))}
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      ))}
+      {pairs.length < max && (
+        <Button type="button" variant="ghost" size="sm" onClick={() => onChange([...pairs, { key: '', value: '' }])}>
+          <Plus className="h-4 w-4" /> {addLabel}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function WebhookTester({ data }: { data: Extract<FlowNode, { type: 'webhook' }>['data'] }) {
+  const [testing, setTesting] = useState(false);
+  const [result, setResult] = useState<TestWebhookResultDto | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  async function run() {
+    setTesting(true);
+    setError(null);
+    setResult(null);
+    try {
+      setResult(
+        await apiFetch<TestWebhookResultDto>('/flows/webhook-test', {
+          method: 'POST',
+          body: JSON.stringify({
+            method: data.method,
+            url: data.url,
+            headers: data.headers.filter((h) => h.key.trim()),
+            body: data.body.filter((b) => b.key.trim()),
+            includeAll: data.includeAll,
+          }),
+        }),
+      );
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not send the test.');
+    } finally {
+      setTesting(false);
+    }
+  }
+  return (
+    <div className="space-y-2">
+      <Button type="button" variant="outline" size="sm" onClick={run} disabled={testing || !data.url.trim()}>
+        {testing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+        Send a test
+      </Button>
+      {error && <Notice tone="error">{error}</Notice>}
+      {result && (
+        <div className="space-y-2">
+          <Notice tone={result.ok ? 'success' : 'error'}>{result.message}</Notice>
+          {Object.keys(result.sent).length > 0 && (
+            <pre className="max-h-40 overflow-auto rounded-xl bg-fill/10 p-3 text-[0.75rem] leading-snug">
+              {JSON.stringify(result.sent, null, 2)}
+            </pre>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 const FIELD_OPTIONS = [...FLOW_LEAD_FIELDS, 'variable'] as const;
 
 export function FlowInspector({
@@ -105,7 +335,9 @@ export function FlowInspector({
   onRemoveOption,
   trigger,
   onTriggerChange,
+  availableKeys = [],
 }: {
+  availableKeys?: string[];
   node: FlowNode | null;
   onChange: (data: AnyData) => void;
   onDelete: () => void;
@@ -371,6 +603,102 @@ export function FlowInspector({
             </div>
             <p className="text-[0.75rem] leading-snug text-muted-foreground">
               Follow-ups wait for your opening hours if they’re set.
+            </p>
+          </>
+        )}
+
+        {node.type === 'form' && (
+          <>
+            <Field label="Opening message" hint="Optional. Sent before the first question.">
+              <Textarea
+                rows={2}
+                value={node.data.intro ?? ''}
+                maxLength={1500}
+                placeholder="Please share a few details so we can book you in."
+                onChange={(e) => set({ intro: e.target.value })}
+              />
+            </Field>
+            <Field
+              label="Fields"
+              hint="Asked one at a time. Wrong emails, phone numbers or choices are asked again. Field names are used in webhooks, like {{email}}."
+            >
+              <FormFieldsEditor fields={node.data.fields} onChange={(fields) => set({ fields })} />
+            </Field>
+            <Field label="Message when finished" hint="Optional.">
+              <Textarea
+                rows={2}
+                value={node.data.doneText ?? ''}
+                maxLength={1500}
+                placeholder="Thank you! We’ve got your details."
+                onChange={(e) => set({ doneText: e.target.value })}
+              />
+            </Field>
+          </>
+        )}
+
+        {node.type === 'webhook' && (
+          <>
+            <Field label="Address" hint="Where the answers are sent, for example a Zapier, Make or Google Apps Script webhook.">
+              <div className="flex gap-2">
+                <Select
+                  aria-label="Method"
+                  className="w-[6.5rem] shrink-0"
+                  value={node.data.method}
+                  onChange={(e) => set({ method: e.target.value as 'POST' | 'PUT' | 'GET' })}
+                >
+                  <option value="POST">POST</option>
+                  <option value="PUT">PUT</option>
+                  <option value="GET">GET</option>
+                </Select>
+                <Input
+                  aria-label="Webhook address"
+                  className="font-mono text-[0.8125rem]"
+                  value={node.data.url}
+                  maxLength={500}
+                  placeholder="https://hooks.zapier.com/…"
+                  onChange={(e) => set({ url: e.target.value.trim() })}
+                />
+              </div>
+            </Field>
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <p className="text-[0.875rem] font-medium">Send all answers</p>
+                <p className="text-[0.75rem] text-muted-foreground">Phone, name, lead details and every form field</p>
+              </div>
+              <Switch aria-label="Send all answers" checked={node.data.includeAll} onCheckedChange={(v) => set({ includeAll: v })} />
+            </div>
+            <Field label={node.data.includeAll ? 'Extra fields' : 'Fields to send'}>
+              <PairsEditor
+                pairs={node.data.body}
+                onChange={(body) => set({ body })}
+                keyPlaceholder="customer_email"
+                valuePlaceholder="{{email}}"
+                addLabel="Add field"
+                max={40}
+              />
+            </Field>
+            <div className="space-y-1.5">
+              <p className="text-[0.75rem] text-muted-foreground">You can use:</p>
+              <div className="flex flex-wrap gap-1.5">
+                {['phone', 'name', 'city', 'interest', 'budget', 'last_answer', 'tags', ...availableKeys].map((k) => (
+                  <code key={k} className="rounded-md bg-fill/12 px-1.5 py-0.5 text-[0.75rem]">{`{{${k}}}`}</code>
+                ))}
+              </div>
+            </div>
+            <Field label="Headers" hint="Optional, e.g. Authorization for your app.">
+              <PairsEditor
+                pairs={node.data.headers}
+                onChange={(headers) => set({ headers })}
+                keyPlaceholder="Authorization"
+                valuePlaceholder="Bearer …"
+                addLabel="Add header"
+                max={10}
+              />
+            </Field>
+            <WebhookTester data={node.data} />
+            <p className="text-[0.75rem] leading-snug text-muted-foreground">
+              Connect the <span className="font-medium text-foreground">Sent</span> exit for what happens next, and{' '}
+              <span className="font-medium text-foreground">Failed</span> for a backup, like passing the chat to your team.
             </p>
           </>
         )}

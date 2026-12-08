@@ -67,7 +67,7 @@ export function ListRow({
 }
 
 /** Rounded-square tinted icon tile used in list rows (like iOS Settings). */
-export function IconTile({ icon: Icon, tone = 'blue' }: { icon: React.ComponentType<{ className?: string }>; tone?: 'blue' | 'green' | 'orange' | 'indigo' | 'pink' | 'gray' | 'teal' }) {
+export function IconTile({ icon: Icon, tone = 'blue' }: { icon: React.ComponentType<{ className?: string }>; tone?: 'blue' | 'green' | 'orange' | 'indigo' | 'pink' | 'gray' | 'teal' | 'purple' | 'yellow' }) {
   const tones: Record<string, string> = {
     blue: 'from-[#5AC8FA] to-[#007AFF]',
     green: 'from-[#4CD964] to-[#28A745]',
@@ -76,6 +76,8 @@ export function IconTile({ icon: Icon, tone = 'blue' }: { icon: React.ComponentT
     pink: 'from-[#FF7AA2] to-[#FF2D55]',
     gray: 'from-[#AEAEB2] to-[#8E8E93]',
     teal: 'from-[#6AE0E8] to-[#30B0C7]',
+    purple: 'from-[#D69CF5] to-[#AF52DE]',
+    yellow: 'from-[#FFD84D] to-[#F5A300]',
   };
   return (
     <div className={cn('flex h-[30px] w-[30px] items-center justify-center rounded-[8px] bg-gradient-to-b text-white shadow-[inset_0_1px_0_hsl(0_0%_100%/0.35)]', tones[tone])}>

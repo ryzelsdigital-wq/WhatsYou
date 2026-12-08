@@ -15,7 +15,13 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
-import { saveFlowSchema, toggleFlowSchema, type SaveFlowInput } from '@replymate/shared';
+import {
+  saveFlowSchema,
+  testWebhookSchema,
+  toggleFlowSchema,
+  type SaveFlowInput,
+  type TestWebhookInput,
+} from '@replymate/shared';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { FlowsService } from './flows.service';
@@ -41,6 +47,12 @@ export class FlowsController {
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 16 * 1024 * 1024 } }))
   uploadMedia(@UploadedFile() file: Express.Multer.File | undefined) {
     return this.flows.uploadMedia(file);
+  }
+
+  @Roles('CLIENT_OWNER')
+  @Post('webhook-test')
+  testWebhook(@Body(new ZodValidationPipe(testWebhookSchema)) body: TestWebhookInput) {
+    return this.flows.testWebhook(body);
   }
 
   @Roles('CLIENT_OWNER', 'CLIENT_AGENT')

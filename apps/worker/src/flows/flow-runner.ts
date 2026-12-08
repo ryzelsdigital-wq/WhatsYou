@@ -1,5 +1,8 @@
 import type { PrismaClient, Queue } from '@replymate/database';
 import {
+  buildWebhookRequest,
+  callWebhook,
+  continueAfterWebhook,
   continueFlow,
   createRedactedLogger,
   matchesKeyword,
@@ -34,7 +37,11 @@ export interface FlowDeps {
   outgoingQueue: Pick<Queue<OutgoingMessageJobPayload>, 'add'>;
   flowTimerQueue?: Pick<Queue<FlowTimerJobPayload>, 'add'>;
   notifyInbox?: (conversationId: string) => Promise<void>;
+  /** HTTP client for webhook steps (tests); defaults to the global fetch. */
+  httpFetch?: typeof fetch;
 }
+
+const MAX_WEBHOOKS_PER_TURN = 5;
 
 export interface FlowTarget {
   tenantId: string;
@@ -78,7 +85,17 @@ function asTags(raw: unknown): string[] {
 async function loadContext(prisma: PrismaClient, leadId: string, varsRaw: string | null): Promise<FlowContext> {
   const lead = await prisma.lead.findUnique({
     where: { id: leadId },
-    select: { name: true, city: true, interest: true, budget: true, quantity: true, preferredTime: true, notes: true, tags: true },
+    select: {
+      name: true,
+      city: true,
+      interest: true,
+      budget: true,
+      quantity: true,
+      preferredTime: true,
+      notes: true,
+      tags: true,
+      phoneNumber: true,
+    },
   });
   return {
     lead: {
@@ -92,6 +109,7 @@ async function loadContext(prisma: PrismaClient, leadId: string, varsRaw: string
     },
     tags: asTags(lead?.tags),
     vars: parseVars(varsRaw),
+    phone: lead?.phoneNumber ?? undefined,
   };
 }
 
@@ -206,6 +224,39 @@ export async function applyFlowResult(
   return { handoff, sent };
 }
 
+/**
+ * Applies a step result, then runs any webhook steps it reached and continues the flow
+ * down their "success" or "failed" exit.
+ */
+async function settle(
+  deps: FlowDeps,
+  target: FlowTarget,
+  run: { id: string; flowId: string },
+  graph: FlowGraph,
+  ctx: FlowContext,
+  first: FlowStepResult,
+): Promise<{ handoff?: { text?: string }; sent: number; handToAi: boolean }> {
+  let result = first;
+  let sent = 0;
+  let handoff: { text?: string } | undefined;
+  for (let i = 0; ; i++) {
+    const applied = await applyFlowResult(deps, target, run, result);
+    sent += applied.sent;
+    handoff = applied.handoff ?? handoff;
+    if (!result.pendingWebhook || i >= MAX_WEBHOOKS_PER_TURN) break;
+
+    const node = graph.nodes.find((n) => n.id === result.pendingWebhook!.nodeId);
+    if (!node || node.type !== 'webhook') break;
+    const outcome = await callWebhook(buildWebhookRequest(node.data, ctx), deps.httpFetch);
+    logger.info(
+      { tenantId: target.tenantId, runId: run.id, ok: outcome.ok, status: outcome.status },
+      'Flow webhook called',
+    );
+    result = continueAfterWebhook(graph, node.id, outcome.ok, ctx);
+  }
+  return { handoff, sent, handToAi: !!result.handToAi };
+}
+
 async function begin(deps: FlowDeps, target: FlowTarget, flow: FlowRow, graph: FlowGraph): Promise<InboundFlowOutcome> {
   const { prisma } = deps;
   const run = await prisma.flowRun.create({
@@ -220,8 +271,7 @@ async function begin(deps: FlowDeps, target: FlowTarget, flow: FlowRow, graph: F
   });
   await prisma.flow.update({ where: { id: flow.id }, data: { runsCount: { increment: 1 } } }).catch(() => {});
   const ctx = await loadContext(prisma, target.leadId, null);
-  const result = startFlow(graph, ctx);
-  const applied = await applyFlowResult(deps, target, run, result);
+  const applied = await settle(deps, target, run, graph, ctx, startFlow(graph, ctx));
   // A flow that sends nothing and goes straight to the AI leaves the message to the AI
   return { handled: applied.sent > 0 || !!applied.handoff, handoff: applied.handoff };
 }
@@ -294,7 +344,7 @@ export async function handleInboundForFlows(
         return { handled: false, reprompt: result.unmatched.reprompt };
       }
 
-      const applied = await applyFlowResult(deps, target, active, result);
+      const applied = await settle(deps, target, active, graph, ctx, result);
       if (applied.sent > 0 || applied.handoff) return { handled: true, handoff: applied.handoff };
       // Flow ended into the AI without sending anything: the AI answers, using the chosen option
       return { handled: false, aiText: ctx.lastAnswer && ctx.lastAnswer !== text ? ctx.lastAnswer : undefined };
@@ -340,7 +390,7 @@ export async function resumeWaitingRun(
   };
   const ctx = await loadContext(prisma, conversation.leadId, run.vars);
   const result = continueFlow(graph, { status: 'WAITING', currentNodeId: run.currentNodeId }, null, ctx);
-  const applied = await applyFlowResult(deps, target, run, result);
+  const applied = await settle(deps, target, run, graph, ctx, result);
   logger.info({ tenantId: run.tenantId, runId: run.id, sent: applied.sent }, 'Resumed flow after wait');
   return { resumed: true, handoff: applied.handoff, target };
 }

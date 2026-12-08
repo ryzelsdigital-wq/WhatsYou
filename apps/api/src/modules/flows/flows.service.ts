@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { ObjectStorageService } from '@replymate/core';
+import { buildWebhookRequest, callWebhook, ObjectStorageService } from '@replymate/core';
 import { requireTenantId } from '@replymate/database';
 import {
   flowGraphSchema,
@@ -10,6 +10,8 @@ import {
   type FlowSummaryDto,
   type FlowTrigger,
   type SaveFlowInput,
+  type TestWebhookInput,
+  type TestWebhookResultDto,
 } from '@replymate/shared';
 import { getApiEnv } from '../../config/env.schema';
 import { PrismaService } from '../../prisma/prisma.module';
@@ -215,5 +217,33 @@ export class FlowsService {
     } catch {
       throw new NotFoundException('File not found.');
     }
+  }
+
+  /** Sends one request with sample data so the owner can check their webhook. Nothing is stored. */
+  async testWebhook(input: TestWebhookInput): Promise<TestWebhookResultDto> {
+    requireTenantId();
+    if (!/^https:\/\//i.test(input.url)) {
+      return { ok: false, status: null, message: 'Use an https:// address.', sent: {} };
+    }
+    // Fill every {{field}} the owner used with an example value
+    const referenced = new Set<string>();
+    for (const t of [input.url, ...input.body.map((b) => b.value), ...input.headers.map((h) => h.value)]) {
+      for (const m of t.matchAll(/\{\{\s*([a-zA-Z][a-zA-Z0-9_]*)\s*\}\}/g)) referenced.add(m[1]!);
+    }
+    const vars: Record<string, string> = { test: 'true' };
+    for (const key of referenced) vars[key] = `example ${key}`;
+    const request = buildWebhookRequest(input, {
+      lead: { name: 'Test Customer', city: 'Lahore' },
+      tags: [],
+      vars,
+      phone: '923001234567',
+    });
+    const outcome = await callWebhook(request);
+    const message = outcome.ok
+      ? `It worked. Your webhook replied with ${outcome.status}.`
+      : outcome.status
+        ? `Your webhook replied with ${outcome.status}. The flow will take the "Failed" path.`
+        : `Couldn't reach it: ${outcome.error ?? 'no response'}.`;
+    return { ok: outcome.ok, status: outcome.status, message, sent: request.payload };
   }
 }

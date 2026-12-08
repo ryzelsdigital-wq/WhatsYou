@@ -21,6 +21,25 @@ export const flowMediaSchema = z.object({
 });
 export type FlowMedia = z.infer<typeof flowMediaSchema>;
 
+export const FORM_FIELD_TYPES = ['text', 'number', 'email', 'phone', 'choice', 'yes_no'] as const;
+export type FormFieldType = (typeof FORM_FIELD_TYPES)[number];
+
+export const formFieldSchema = z.object({
+  id,
+  /** The question the customer sees, e.g. "What's your email?" */
+  label: z.string().trim().min(1).max(300),
+  /** Name used in webhooks and conditions, e.g. "email". */
+  key: variableName,
+  type: z.enum(FORM_FIELD_TYPES),
+  required: z.boolean().default(true),
+  options: z.array(z.string().trim().min(1).max(80)).max(10).optional(),
+  /** Also save the answer on the customer's lead. */
+  saveTo: z.enum(FLOW_LEAD_FIELDS).nullable().optional(),
+});
+export type FormField = z.infer<typeof formFieldSchema>;
+
+const httpPair = z.object({ key: z.string().trim().min(1).max(100), value: z.string().max(1000) });
+
 export const flowNodeSchema = z.discriminatedUnion('type', [
   z.object({ id, type: z.literal('start'), position, data: z.object({}).passthrough() }),
   z.object({
@@ -73,6 +92,29 @@ export const flowNodeSchema = z.discriminatedUnion('type', [
       cancelOnReply: z.boolean().default(true),
     }),
   }),
+  z.object({
+    id,
+    type: z.literal('form'),
+    position,
+    data: z.object({
+      intro: text.optional(),
+      fields: z.array(formFieldSchema).min(1).max(20),
+      doneText: text.optional(),
+    }),
+  }),
+  z.object({
+    id,
+    type: z.literal('webhook'),
+    position,
+    data: z.object({
+      method: z.enum(['POST', 'PUT', 'GET']),
+      url: z.string().trim().max(500),
+      headers: z.array(httpPair).max(10).default([]),
+      body: z.array(httpPair).max(40).default([]),
+      /** Send every saved answer plus the customer's phone and name. */
+      includeAll: z.boolean().default(true),
+    }),
+  }),
   z.object({ id, type: z.literal('handoff'), position, data: z.object({ text: text.optional() }) }),
   z.object({ id, type: z.literal('ai'), position, data: z.object({}).passthrough() }),
 ]);
@@ -98,6 +140,18 @@ export const flowGraphSchema = z
     for (const n of g.nodes) {
       if (ids.has(n.id)) ctx.addIssue({ code: z.ZodIssueCode.custom, message: `Duplicate step id ${n.id}` });
       ids.add(n.id);
+      if (n.type === 'form') {
+        const keys = n.data.fields.map((f) => f.key);
+        if (new Set(keys).size !== keys.length) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Each form field needs its own name.' });
+        }
+        if (n.data.fields.some((f) => f.type === 'choice' && (f.options?.length ?? 0) < 2)) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'A choice field needs at least two options.' });
+        }
+      }
+      if (n.type === 'webhook' && !/^https:\/\/[^\s]+$/i.test(n.data.url)) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'A webhook needs an https:// address.' });
+      }
       if (n.type === 'question' && n.data.saveTo === 'variable' && !n.data.variable) {
         ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'A question that saves to a custom field needs a field name.' });
       }
@@ -132,6 +186,22 @@ export const saveFlowSchema = z
 export type SaveFlowInput = z.infer<typeof saveFlowSchema>;
 
 export const toggleFlowSchema = z.object({ enabled: z.boolean() });
+
+export const testWebhookSchema = z.object({
+  method: z.enum(['POST', 'PUT', 'GET']),
+  url: z.string().trim().max(500),
+  headers: z.array(httpPair).max(10).default([]),
+  body: z.array(httpPair).max(40).default([]),
+  includeAll: z.boolean().default(true),
+});
+export type TestWebhookInput = z.infer<typeof testWebhookSchema>;
+
+export interface TestWebhookResultDto {
+  ok: boolean;
+  status: number | null;
+  message: string;
+  sent: Record<string, string>;
+}
 
 export interface FlowSummaryDto {
   id: string;

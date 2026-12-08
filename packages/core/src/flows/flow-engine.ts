@@ -1,4 +1,4 @@
-import type { FlowEdge, FlowGraph, FlowLeadField, FlowMedia, FlowNode } from '@replymate/shared';
+import type { FlowEdge, FlowGraph, FlowLeadField, FlowMedia, FlowNode, FormField } from '@replymate/shared';
 import { detectLanguage, type GuardLanguage } from '../guard/topic-guard';
 
 /**
@@ -14,6 +14,8 @@ export interface FlowContext {
   tags: string[];
   vars: Record<string, string>;
   lastAnswer?: string;
+  /** Customer's WhatsApp number, available to webhooks as {{phone}}. */
+  phone?: string;
 }
 
 export type FlowAction =
@@ -34,6 +36,8 @@ export interface FlowStepResult {
   unmatched?: { reprompt: string };
   /** The flow ended on an "AI takes over" step. */
   handToAi?: boolean;
+  /** A webhook step must be called; then call continueAfterWebhook with the outcome. */
+  pendingWebhook?: { nodeId: string };
 }
 
 const MAX_STEPS_PER_TURN = 40;
@@ -153,6 +157,171 @@ function waitMs(node: Extract<FlowNode, { type: 'wait' }>): number {
   return node.data.amount * unit;
 }
 
+// ---------------------------------------------------------------------------
+// Form step
+// ---------------------------------------------------------------------------
+
+type FormNode = Extract<FlowNode, { type: 'form' }>;
+type WebhookNode = Extract<FlowNode, { type: 'webhook' }>;
+
+const INVALID: Record<string, Record<GuardLanguage, string>> = {
+  email: {
+    en: 'That doesn’t look like an email address. Please try again:',
+    roman_ur: 'Ye email sahi nahi lag raha. Dobara likhein:',
+    ur: 'یہ ای میل درست نہیں لگ رہی۔ دوبارہ لکھیں:',
+    hi: 'यह ईमेल सही नहीं लग रहा। फिर से लिखें:',
+    ar: 'يبدو أن البريد الإلكتروني غير صحيح. حاول مرة أخرى:',
+  },
+  phone: {
+    en: 'Please send a valid phone number:',
+    roman_ur: 'Sahi phone number likhein:',
+    ur: 'براہ کرم درست فون نمبر لکھیں:',
+    hi: 'कृपया सही फ़ोन नंबर लिखें:',
+    ar: 'يرجى إرسال رقم هاتف صحيح:',
+  },
+  number: {
+    en: 'Please reply with a number:',
+    roman_ur: 'Sirf number likhein:',
+    ur: 'براہ کرم صرف نمبر لکھیں:',
+    hi: 'कृपया सिर्फ़ नंबर लिखें:',
+    ar: 'يرجى الرد برقم:',
+  },
+  choice: REPROMPT_LEAD,
+  yes_no: {
+    en: 'Please reply Yes or No:',
+    roman_ur: 'Haan ya Nahi mein jawab dein:',
+    ur: 'براہ کرم ہاں یا نہیں میں جواب دیں:',
+    hi: 'कृपया हाँ या नहीं में जवाब दें:',
+    ar: 'يرجى الرد بنعم أو لا:',
+  },
+  text: {
+    en: 'Please type your answer:',
+    roman_ur: 'Apna jawab likhein:',
+    ur: 'براہ کرم اپنا جواب لکھیں:',
+    hi: 'कृपया अपना जवाब लिखें:',
+    ar: 'يرجى كتابة إجابتك:',
+  },
+};
+
+const YES = new Set(['yes', 'y', 'yeah', 'yep', 'ok', 'haan', 'han', 'ha', 'hn', 'ji', 'jee', 'g', 'bilkul', 'ہاں', 'جی', 'हाँ', 'हां', 'نعم', '1']);
+const NO = new Set(['no', 'n', 'nope', 'nahi', 'nahin', 'nhi', 'na', 'نہیں', 'नहीं', 'لا', '2']);
+const SKIP = new Set(['skip', 'chhoro', 'chodo', 'next', '-']);
+const MAX_FORM_RETRIES = 3;
+
+function asciiDigits(s: string): string {
+  return s
+    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[\u0966-\u096F]/g, (d) => String(d.charCodeAt(0) - 0x0966));
+}
+
+function fieldPrompt(field: FormField): string {
+  if (field.type === 'choice' && field.options?.length) {
+    return `${field.label}\n\n${menuOptionsText(field.options.map((label) => ({ label })))}`;
+  }
+  if (field.type === 'yes_no') return `${field.label}\n\n${KEYCAPS[0]} Yes\n${KEYCAPS[1]} No`;
+  return field.required ? field.label : `${field.label}\n(optional, reply "skip")`;
+}
+
+/** Checks and cleans an answer. Returns null when it doesn't fit the field. */
+export function validateFormAnswer(field: FormField, raw: string): string | null {
+  const answer = raw.trim().slice(0, MAX_ANSWER_CHARS);
+  if (!answer) return null;
+  switch (field.type) {
+    case 'email': {
+      const v = answer.replace(/\s+/g, '').toLowerCase();
+      return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v) ? v : null;
+    }
+    case 'phone': {
+      const v = asciiDigits(answer).replace(/[\s\-().]/g, '');
+      return /^\+?\d{7,15}$/.test(v) ? v : null;
+    }
+    case 'number': {
+      const v = asciiDigits(answer).replace(/[,\s]/g, '');
+      const m = /^-?\d+(\.\d+)?/.exec(v);
+      return m ? m[0] : null;
+    }
+    case 'choice': {
+      const options = field.options ?? [];
+      const idx = matchMenuOption(answer, options.map((label) => ({ label })));
+      return idx >= 0 ? options[idx]! : null;
+    }
+    case 'yes_no': {
+      const n = normalize(answer).split(' ')[0] ?? '';
+      if (YES.has(n)) return 'Yes';
+      if (NO.has(n)) return 'No';
+      return null;
+    }
+    default:
+      return answer;
+  }
+}
+
+function formIndexKey(nodeId: string): string {
+  return `__fi_${nodeId}`;
+}
+function formRetryKey(nodeId: string): string {
+  return `__fr_${nodeId}`;
+}
+
+function startForm(node: FormNode, ctx: FlowContext, actions: FlowAction[]): FlowStepResult {
+  ctx.vars = { ...ctx.vars, [formIndexKey(node.id)]: '0', [formRetryKey(node.id)]: '0' };
+  if (node.data.intro?.trim()) actions.push({ type: 'send', text: node.data.intro.trim() });
+  actions.push({ type: 'send', text: fieldPrompt(node.data.fields[0]!) });
+  return { actions, status: 'AWAITING', currentNodeId: node.id, vars: ctx.vars };
+}
+
+/** Removes the form's internal counters once it's finished. */
+function clearFormState(vars: Record<string, string>, nodeId: string): Record<string, string> {
+  const { [formIndexKey(nodeId)]: _i, [formRetryKey(nodeId)]: _r, ...rest } = vars;
+  return rest;
+}
+
+// ---------------------------------------------------------------------------
+// Webhook step
+// ---------------------------------------------------------------------------
+
+/** Values available to webhook templates as {{name}}. Internal counters are excluded. */
+export function templateValues(ctx: FlowContext): Record<string, string> {
+  const values: Record<string, string> = {};
+  for (const [k, v] of Object.entries(ctx.lead)) if (v) values[k] = v;
+  for (const [k, v] of Object.entries(ctx.vars)) if (!k.startsWith('__')) values[k] = v;
+  if (ctx.phone) values.phone = ctx.phone;
+  if (ctx.tags.length) values.tags = ctx.tags.join(', ');
+  if (ctx.lastAnswer) values.last_answer = ctx.lastAnswer;
+  return values;
+}
+
+export function renderTemplate(template: string, values: Record<string, string>): string {
+  return template.replace(/\{\{\s*([a-zA-Z][a-zA-Z0-9_]*)\s*\}\}/g, (_m, key: string) => values[key] ?? '');
+}
+
+export interface WebhookRequest {
+  method: 'POST' | 'PUT' | 'GET';
+  url: string;
+  headers: Record<string, string>;
+  payload: Record<string, string>;
+}
+
+export function buildWebhookRequest(
+  data: Pick<WebhookNode['data'], 'method' | 'url' | 'headers' | 'body' | 'includeAll'>,
+  ctx: FlowContext,
+  now = new Date(),
+): WebhookRequest {
+  const values = templateValues(ctx);
+  const payload: Record<string, string> = data.includeAll ? { ...values, submitted_at: now.toISOString() } : {};
+  for (const { key, value } of data.body ?? []) payload[key] = renderTemplate(value, values);
+  const headers: Record<string, string> = {};
+  for (const { key, value } of data.headers ?? []) headers[key] = renderTemplate(value, values);
+  let url = renderTemplate(data.url, Object.fromEntries(Object.entries(values).map(([k, v]) => [k, encodeURIComponent(v)])));
+  if (data.method === 'GET' && Object.keys(payload).length) {
+    const u = new URL(url);
+    for (const [k, v] of Object.entries(payload)) u.searchParams.set(k, v);
+    url = u.toString();
+  }
+  return { method: data.method, url, headers, payload };
+}
+
 /** Runs steps from `nodeId` until the flow needs the customer, a timer, or ends. */
 function walk(
   graph: FlowGraph,
@@ -201,6 +370,10 @@ function walk(
           resumeAt: new Date(now.getTime() + waitMs(node)),
           cancelOnReply: node.data.cancelOnReply,
         };
+      case 'form':
+        return startForm(node, ctx, actions);
+      case 'webhook':
+        return { actions, status: 'AWAITING', currentNodeId: node.id, vars: ctx.vars, pendingWebhook: { nodeId: node.id } };
       case 'handoff':
         actions.push({ type: 'handoff', text: node.data.text?.trim() || undefined });
         return { actions, status: 'HANDOFF', currentNodeId: null, vars: ctx.vars };
@@ -252,6 +425,52 @@ export function continueFlow(
     return walk(graph, nextEdge(graph, node.id, option.id)?.target, ctx, now, []);
   }
 
+  if (node.type === 'form') {
+    const fields = node.data.fields;
+    const index = Math.min(Number(ctx.vars[formIndexKey(node.id)] ?? 0) || 0, fields.length - 1);
+    const field = fields[index]!;
+    const retries = Number(ctx.vars[formRetryKey(node.id)] ?? 0) || 0;
+    const actions: FlowAction[] = [];
+    const skipping = !field.required && SKIP.has(normalize(answer));
+    let value = skipping ? '' : validateFormAnswer(field, answer);
+
+    if (value === null) {
+      if (retries + 1 < MAX_FORM_RETRIES) {
+        ctx.vars = { ...ctx.vars, [formRetryKey(node.id)]: String(retries + 1) };
+        const lead = INVALID[field.type]?.[detectLanguage(answer)] ?? INVALID.text!.en;
+        const options =
+          field.type === 'choice' && field.options?.length
+            ? `\n${menuOptionsText(field.options.map((label) => ({ label })))}`
+            : field.type === 'yes_no'
+              ? `\n${KEYCAPS[0]} Yes\n${KEYCAPS[1]} No`
+              : '';
+        actions.push({ type: 'send', text: `${lead}${options}` });
+        return { actions, status: 'AWAITING', currentNodeId: node.id, vars: ctx.vars };
+      }
+      // After a few tries keep what they wrote so the customer isn't stuck
+      value = answer.slice(0, MAX_ANSWER_CHARS);
+    }
+
+    ctx.lastAnswer = value;
+    if (value) {
+      ctx.vars = { ...ctx.vars, [field.key]: value };
+      if (field.saveTo) {
+        ctx.lead = { ...ctx.lead, [field.saveTo]: value };
+        actions.push({ type: 'saveLead', field: field.saveTo, value });
+      }
+    }
+
+    if (index + 1 < fields.length) {
+      ctx.vars = { ...ctx.vars, [formIndexKey(node.id)]: String(index + 1), [formRetryKey(node.id)]: '0' };
+      actions.push({ type: 'send', text: fieldPrompt(fields[index + 1]!) });
+      return { actions, status: 'AWAITING', currentNodeId: node.id, vars: ctx.vars };
+    }
+
+    ctx.vars = clearFormState(ctx.vars, node.id);
+    if (node.data.doneText?.trim()) actions.push({ type: 'send', text: node.data.doneText.trim() });
+    return walk(graph, nextEdge(graph, node.id)?.target, ctx, now, actions);
+  }
+
   if (node.type === 'question') {
     const value = answer.slice(0, MAX_ANSWER_CHARS);
     const actions: FlowAction[] = [];
@@ -279,4 +498,16 @@ export function matchesKeyword(message: string, keywords: string | null | undefi
     .map((k) => normalize(k))
     .filter(Boolean)
     .some((k) => text.includes(` ${k} `));
+}
+
+/** Continues after a webhook step: "success" exit when it worked, "failed" otherwise. */
+export function continueAfterWebhook(
+  graph: FlowGraph,
+  nodeId: string,
+  ok: boolean,
+  ctx: FlowContext,
+  now = new Date(),
+): FlowStepResult {
+  const edge = nextEdge(graph, nodeId, ok ? 'success' : 'failed') ?? (ok ? nextEdge(graph, nodeId) : undefined);
+  return walk(graph, edge?.target, ctx, now, []);
 }

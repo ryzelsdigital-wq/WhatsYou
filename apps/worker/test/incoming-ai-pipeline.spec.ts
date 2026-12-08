@@ -81,7 +81,7 @@ function createBaseDeps(overrides?: {
       })),
     },
     lead: {
-      findUnique: vi.fn(async () => ({ id: 'lead-1', name: 'Bilal' })),
+      findUnique: vi.fn(async () => ({ id: 'lead-1', name: 'Bilal', phoneNumber: '923009998877' })),
       update: vi.fn(async () => ({ id: 'lead-1', name: 'Bilal' })),
       create: vi.fn(async () => ({ id: 'lead-1', name: 'Bilal' })),
     },
@@ -359,6 +359,24 @@ describe('Phase 4 Incoming AI Reply Pipeline', () => {
     expect(res.status).toBe('AI_REPLIED_WITH_HANDOFF');
   });
 
+  it('voice notes go straight to the team: no transcription, no AI alert, no lead extraction', async () => {
+    const ctx = createBaseDeps();
+    const res = await processIncomingWhatsAppMessage(ctx.deps, {
+      ...sampleInbound,
+      messageType: 'AUDIO',
+      text: '',
+      mediaStorageKey: 'tenants/tenant-1/media/a.ogg',
+      mimeType: 'audio/ogg',
+    });
+    expect(res.status).toBe('VOICE_HANDOFF');
+    expect(ctx.getConvMode()).toBe('HUMAN');
+    expect(ctx.deps.storage.downloadBuffer).not.toHaveBeenCalled();
+    expect(ctx.ragService.generateGroundedReply).not.toHaveBeenCalled();
+    expect(ctx.ragService.generateHandoffAlert).not.toHaveBeenCalled();
+    expect(ctx.aiLogs).toHaveLength(0);
+    expect(ctx.leadJobs).toHaveLength(0);
+  });
+
   describe('Topic protection', () => {
     const fakeGuard = (label: string) => ({
       chatComplete: vi.fn(async () => ({
@@ -533,6 +551,61 @@ describe('Phase 4 Incoming AI Reply Pipeline', () => {
       const res = await processIncomingWhatsAppMessage(ctx.deps, msg('Menu', 1));
       expect(res.status).toBe('HUMAN_MODE_SKIPPED');
       expect(ctx.getConvMode()).toBe('HUMAN');
+    });
+
+    it('flow replies do not run the AI lead extraction', async () => {
+      const ctx = createBaseDeps({ flows: [flow()] });
+      await processIncomingWhatsAppMessage(ctx.deps, msg('hi', 1));
+      await processIncomingWhatsAppMessage(ctx.deps, msg('2', 2));
+      expect(ctx.leadJobs).toHaveLength(0);
+    });
+
+    it('a form collects details and a webhook sends them; failure goes to the team', async () => {
+      const formFlow = {
+        nodes: [
+          { id: 's', type: 'start', position: { x: 0, y: 0 }, data: {} },
+          {
+            id: 'f',
+            type: 'form',
+            position: { x: 0, y: 0 },
+            data: {
+              fields: [
+                { id: 'a', label: 'Email?', key: 'email', type: 'email', required: true },
+                { id: 'b', label: 'Budget?', key: 'budget', type: 'number', required: true, saveTo: 'budget' },
+              ],
+              doneText: 'Thanks!',
+            },
+          },
+          { id: 'w', type: 'webhook', position: { x: 0, y: 0 }, data: { method: 'POST', url: 'https://93.184.216.34/hook', headers: [], body: [], includeAll: true } },
+          { id: 'ok', type: 'message', position: { x: 0, y: 0 }, data: { text: 'You are booked.' } },
+          { id: 'h', type: 'handoff', position: { x: 0, y: 0 }, data: { text: 'Our team will confirm.' } },
+        ],
+        edges: [
+          { id: '1', source: 's', target: 'f' },
+          { id: '2', source: 'f', target: 'w' },
+          { id: '3', source: 'w', target: 'ok', sourceHandle: 'success' },
+          { id: '4', source: 'w', target: 'h', sourceHandle: 'failed' },
+        ],
+      };
+      for (const status of [200, 500]) {
+        const ctx = createBaseDeps({ flows: [flow({ graph: formFlow })] });
+        const fetchSpy = vi.fn(async () => new Response('', { status }));
+        ctx.deps.flowHttpFetch = fetchSpy as never;
+        await processIncomingWhatsAppMessage(ctx.deps, msg('hi', 1));
+        expect(texts(ctx).at(-1)).toBe('Email?');
+        await processIncomingWhatsAppMessage(ctx.deps, msg('ali@shop.pk', 2));
+        const last = await processIncomingWhatsAppMessage(ctx.deps, msg('25,000', 3));
+        const body = JSON.parse(String((fetchSpy.mock.calls[0] as unknown as [string, RequestInit])[1].body));
+        expect(body).toMatchObject({ email: 'ali@shop.pk', budget: '25000', phone: '923009998877', name: 'Bilal' });
+        if (status === 200) {
+          expect(last.status).toBe('FLOW_REPLIED');
+          expect(texts(ctx).slice(-2)).toEqual(['Thanks!', 'You are booked.']);
+        } else {
+          expect(last.status).toBe('FLOW_HANDOFF');
+          expect(ctx.getConvMode()).toBe('HUMAN');
+        }
+        expect(ctx.ragService.generateGroundedReply).not.toHaveBeenCalled();
+      }
     });
 
     it('disabled flows do nothing', async () => {

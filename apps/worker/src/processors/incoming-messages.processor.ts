@@ -48,9 +48,14 @@ export interface IncomingWorkerDeps {
   appUrl: string;
   /** Optional client for the topic check (tests); defaults to the business's AI provider. */
   guardClient?: Pick<LlmClient, 'chatComplete'>;
+  /** HTTP client for flow webhook steps (tests); defaults to fetch. */
+  flowHttpFetch?: typeof fetch;
   /** Queue for flow "wait" steps; without it, waits never resume. */
   flowTimerQueue?: Pick<Queue<FlowTimerJobPayload>, 'add'>;
 }
+
+/** Off by design: voice notes are handed to the team instead of being transcribed by AI. */
+const VOICE_NOTE_TRANSCRIPTION = false as boolean;
 
 /** Results after which an open flow menu is shown again. */
 const REPROMPT_AFTER = new Set(['AI_REPLIED', 'GUARD_BLOCKED', 'QUOTA_EXCEEDED', 'GUARD_TOO_LONG']);
@@ -129,7 +134,8 @@ export async function processIncomingWhatsAppMessage(
     let transcribeTokensOut = 0;
     let transcribeProvider: 'OPENAI' | 'GEMINI' = 'OPENAI';
 
-    if (payload.messageType === 'AUDIO' && payload.mediaStorageKey) {
+    // Voice notes are not transcribed (no AI cost): they go straight to the team below.
+    if (VOICE_NOTE_TRANSCRIPTION && payload.messageType === 'AUDIO' && payload.mediaStorageKey) {
       const transcriber = createTranscriptionProvider(settings, platformKeys);
       if (transcriber) {
         try {
@@ -395,6 +401,8 @@ export async function processIncomingWhatsAppMessage(
       customerPromptText: string;
       bubblesToSend?: string[];
       history: Array<{ role: 'customer' | 'assistant'; content: string }>;
+      /** Fixed owner alert text instead of an AI-written summary (no AI cost). */
+      plainAlert?: string;
     }) => {
       await prisma.$transaction(async (tx) => {
         await tx.conversation.update({
@@ -447,7 +455,9 @@ export async function processIncomingWhatsAppMessage(
 
       const ownerJid = normalizeOwnerJid(settings.ownerAlertPhone);
       if (ownerJid) {
-        const alert = await deps.ragService.generateHandoffAlert({
+        const alert = params.plainAlert
+          ? { alertText: params.plainAlert, usageRecord: null }
+          : await deps.ragService.generateHandoffAlert({
           businessName: tenant.businessName,
           customerLabel: lead.name ? `${lead.name} (${payload.phoneNumber})` : payload.phoneNumber,
           handoffReason: params.reason,
@@ -515,6 +525,7 @@ export async function processIncomingWhatsAppMessage(
           prisma,
           outgoingQueue: deps.outgoingQueue,
           flowTimerQueue: deps.flowTimerQueue,
+          httpFetch: deps.flowHttpFetch,
           notifyInbox: (id) => publishInboxEvent(deps.redis, tenantId, id, 'message'),
         },
         { tenantId, conversationId: conversation.id, leadId: lead.id, remoteJid: payload.remoteJid },
@@ -535,11 +546,10 @@ export async function processIncomingWhatsAppMessage(
           bubblesToSend: outcome.handoff.text ? [outcome.handoff.text] : [],
           history,
         });
-        await scheduleLeadExtraction();
+        // Flows save their own answers, so no AI lead extraction here
         return { status: 'FLOW_HANDOFF', conversationId: conversation.id };
       }
       if (outcome.handled) {
-        await scheduleLeadExtraction();
         return { status: 'FLOW_REPLIED', conversationId: conversation.id };
       }
       flowReprompt = outcome.reprompt;
@@ -550,18 +560,18 @@ export async function processIncomingWhatsAppMessage(
       // Handle media without text/transcript gracefully via human handoff
       const queryText = flowAiText ?? (payload.messageType === 'AUDIO' ? (transcript ?? '') : payload.text.trim());
       if (!queryText) {
-        const reason =
-          payload.messageType === 'AUDIO'
-            ? 'Customer sent a voice note that could not be transcribed.'
-            : 'Customer sent an image without caption.';
+        const isVoice = payload.messageType === 'AUDIO';
+        const who = lead.name ? `${lead.name} (${payload.phoneNumber})` : payload.phoneNumber;
         await triggerHandoff({
-          reason,
+          reason: isVoice ? 'Customer sent a voice note.' : 'Customer sent an image without caption.',
           customerPromptText: storedContent,
           bubblesToSend: [settings.fallbackMessage],
           history,
+          ...(isVoice ? { plainAlert: `🎤 ${who} sent a voice note. Please listen and reply in your Ryzels Inbox.` } : {}),
         });
-        await scheduleLeadExtraction();
-        return { status: 'MEDIA_HANDOFF', conversationId: conversation.id, bubblesQueued: 1 };
+        // A voice note has no text to read leads from, so skip the AI lead extraction
+        if (!isVoice) await scheduleLeadExtraction();
+        return { status: isVoice ? 'VOICE_HANDOFF' : 'MEDIA_HANDOFF', conversationId: conversation.id, bubblesQueued: 1 };
       }
 
       // 6b. Topic protection and spam limits (before any AI quota or main AI call).
