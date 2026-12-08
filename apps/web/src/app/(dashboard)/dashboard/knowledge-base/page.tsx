@@ -56,8 +56,8 @@ export default function KnowledgeBasePage() {
 
   const [urlInput, setUrlInput] = useState('');
   const [urlTitle, setUrlTitle] = useState('');
-  const [crawlSitemap, setCrawlSitemap] = useState(false);
-  const [maxPages, setMaxPages] = useState(25);
+  const [crawlSitemap, setCrawlSitemap] = useState(true);
+  const [maxPages, setMaxPages] = useState(30);
 
   const [botQuestion, setBotQuestion] = useState('');
   const [botLoading, setBotLoading] = useState(false);
@@ -365,7 +365,7 @@ export default function KnowledgeBasePage() {
                       checked={crawlSitemap}
                       onChange={(e) => setCrawlSitemap(e.target.checked)}
                     />
-                    Crawl sitemap.xml (up to 50 pages)
+                    Read the whole website (follows its pages, up to the max). Turn off to read only this page.
                   </label>
                   <Button type="submit" disabled={uploading || !urlInput.trim()}>
                     {uploading ? 'Queueing...' : 'Crawl & Index'}
@@ -438,7 +438,9 @@ export default function KnowledgeBasePage() {
                                 <Badge variant="outline">{doc.sourceType}</Badge>
                               </div>
                               <p className="mt-1 text-xs text-muted-foreground">
-                                {doc.chunkCount} chunks &bull; {doc.pagesCrawled} page(s)
+                                {doc.chunkCount} chunks
+                                {(doc.sourceType !== 'FILE' || doc.pagesCrawled > 1) &&
+                                  ` • ${doc.pagesCrawled} ${doc.pagesCrawled === 1 ? 'page' : 'pages'}`}
                               </p>
                               {doc.sourceUrl && (
                                 <a

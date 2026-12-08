@@ -169,7 +169,7 @@ export function createKnowledgeIngestionWorker(
               data: {
                 status: 'READY',
                 chunkCount: chunks.length,
-                pagesCrawled: doc.sourceType === 'FILE' ? 1 : sections.length,
+                pagesCrawled: sections.length,
                 errorMessage: null,
                 processedAt: new Date(),
               },

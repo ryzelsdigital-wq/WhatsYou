@@ -290,6 +290,26 @@ async function collectSitemapUrls(sitemapUrl: string, maxPages: number, visited 
   return results.slice(0, maxPages);
 }
 
+/** Paths that are never useful for answering customers (carts, logins, feeds, files). */
+const SKIP_PATH = /\/(cart|checkout|account|login|logout|register|signin|signup|wp-admin|wp-login|admin|search|feed|tag|author)(\/|$|\?)|\.(jpe?g|png|gif|webp|svg|ico|css|js|json|xml|zip|pdf|mp4|mp3|woff2?)(\?|$)/i;
+
+export function normalizeLink(href: string, base: string, origin: string): string | null {
+  try {
+    const u = new URL(href, base);
+    if (u.origin !== origin) return null;
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+    u.hash = '';
+    // Tracking and variant parameters create duplicate pages
+    for (const key of [...u.searchParams.keys()]) {
+      if (/^(utm_|gclid|gad_|gbraid|fbclid|variant|ref|sort|page)/i.test(key)) u.searchParams.delete(key);
+    }
+    if (SKIP_PATH.test(u.pathname + u.search)) return null;
+    return u.toString().replace(/\/$/, '');
+  } catch {
+    return null;
+  }
+}
+
 export async function crawlWebSource(params: {
   sourceUrl: string;
   crawlSitemap: boolean;
@@ -297,46 +317,73 @@ export async function crawlWebSource(params: {
   sourceName: string;
 }): Promise<ExtractedSection[]> {
   const cap = Math.min(Math.max(params.maxPages, 1), 50);
-  let targetUrls: string[] = [];
+  const start = new URL(params.sourceUrl);
+  const origin = start.origin;
+  const startUrl = normalizeLink(params.sourceUrl, params.sourceUrl, origin) ?? params.sourceUrl;
 
-  if (params.crawlSitemap) {
-    const candidateSitemap = params.sourceUrl.toLowerCase().includes('.xml')
-      ? params.sourceUrl
-      : `${new URL(params.sourceUrl).origin}/sitemap.xml`;
-    try {
-      targetUrls = await collectSitemapUrls(candidateSitemap, cap);
-    } catch {
-      // Fall back to direct URL if sitemap is unavailable
-      targetUrls = [params.sourceUrl];
+  // Single page requested
+  if (!params.crawlSitemap) {
+    const one = await fetchSection(startUrl, params.sourceName);
+    return one ? [one.section] : [];
+  }
+
+  // Whole website: the given page first, then the sitemap, then links found on pages
+  const queue: string[] = [startUrl];
+  const seen = new Set<string>([startUrl]);
+  const sitemapUrl = params.sourceUrl.toLowerCase().includes('.xml') ? params.sourceUrl : `${origin}/sitemap.xml`;
+  try {
+    for (const raw of await collectSitemapUrls(sitemapUrl, cap * 2)) {
+      const u = normalizeLink(raw, origin, origin);
+      if (u && !seen.has(u)) {
+        seen.add(u);
+        queue.push(u);
+      }
     }
-    if (targetUrls.length === 0) {
-      targetUrls = [params.sourceUrl];
-    }
-  } else {
-    targetUrls = [params.sourceUrl];
+  } catch {
+    // No sitemap: following links below still finds pages
   }
 
   const sections: ExtractedSection[] = [];
-  for (const url of targetUrls.slice(0, cap)) {
-    try {
-      const { body, contentType, finalUrl } = await fetchPublicSafe(url);
-      const isHtml = contentType.includes('html') || body.trimStart().startsWith('<');
-      const text = isHtml ? htmlToHeadingMarkdown(body) : body;
-      const $ = isHtml ? cheerio.load(body) : null;
-      const pageTitle = $ ? $('title').text().trim() : '';
+  const contentHashes = new Set<string>();
+  let attempts = 0;
+  while (queue.length > 0 && sections.length < cap && attempts < cap * 3) {
+    const url = queue.shift()!;
+    attempts++;
+    const page = await fetchSection(url, params.sourceName);
+    if (!page) continue;
 
-      if (text.trim().length > 0) {
-        sections.push({
-          sourceName: pageTitle || params.sourceName,
-          url: finalUrl,
-          text,
-        });
+    // Skip pages whose text is identical to one already indexed
+    const hash = page.section.text.trim().slice(0, 2000);
+    if (!contentHashes.has(hash)) {
+      contentHashes.add(hash);
+      sections.push(page.section);
+    }
+
+    for (const href of page.links) {
+      if (queue.length + sections.length >= cap * 3) break;
+      const u = normalizeLink(href, page.section.url ?? url, origin);
+      if (u && !seen.has(u)) {
+        seen.add(u);
+        queue.push(u);
       }
-    } catch {
-      // Skip individual failed crawl URLs while retaining healthy pages
     }
   }
-
   return sections;
+}
+
+async function fetchSection(url: string, sourceName: string): Promise<{ section: ExtractedSection; links: string[] } | null> {
+  try {
+    const { body, contentType, finalUrl } = await fetchPublicSafe(url);
+    const isHtml = contentType.includes('html') || body.trimStart().startsWith('<');
+    if (!isHtml && !contentType.includes('text')) return null;
+    const $ = isHtml ? cheerio.load(body) : null;
+    const links = $ ? $('a[href]').map((_, a) => $(a).attr('href') ?? '').get().filter(Boolean) : [];
+    const text = isHtml ? htmlToHeadingMarkdown(body) : body;
+    if (!text.trim()) return null;
+    const pageTitle = $ ? $('title').text().trim() : '';
+    return { section: { sourceName: pageTitle || sourceName, url: finalUrl, text }, links };
+  } catch {
+    return null;
+  }
 }
 
