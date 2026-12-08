@@ -21,8 +21,7 @@ import {
   RefreshCw,
   Search,
   Sparkles,
-  Trash2,
-} from 'lucide-react';
+  Trash2, FileText } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -480,6 +479,10 @@ export default function InboxPage() {
                             ) : msg.messageType === 'IMAGE' ? (
                               <span className="inline-flex items-center gap-1.5">
                                 <ImageIcon className="h-4 w-4" /> {msg.content || 'Photo'}
+                              </span>
+                            ) : msg.messageType === 'DOCUMENT' || msg.messageType === 'VIDEO' ? (
+                              <span className="inline-flex items-center gap-1.5 break-all">
+                                <FileText className="h-4 w-4 shrink-0" /> {msg.content || 'File'}
                               </span>
                             ) : (
                               <p className="whitespace-pre-wrap break-words">{msg.content}</p>

@@ -247,6 +247,8 @@ model Tenant {
   aiUsageLogs            AiUsageLog[]
   googleSheetIntegration GoogleSheetIntegration?
   exportJobs             ExportJob[]
+  flows                  Flow[]
+  flowRuns               FlowRun[]
 
   @@index([planId])
   @@index([status])
@@ -672,6 +674,7 @@ model Lead {
   source         String     @default("WHATSAPP") @db.VarChar(1000)
   lastMessageAt  DateTime?
   nextFollowUpAt DateTime?
+  tags           Json? // string[] added by automation flows
 
   // Google Sheets sync tracking
   sheetSyncPending  Boolean   @default(true)
@@ -887,4 +890,47 @@ model PlatformSetting {
   key       String   @id @db.VarChar(64)
   value     Json
   updatedAt DateTime @updatedAt
+}
+
+// ============================================================
+// AUTOMATION FLOWS (menus, questions, follow-ups)
+// ============================================================
+
+model Flow {
+  id        String   @id @default(cuid())
+  tenantId  String
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  name      String   @db.VarChar(120)
+  enabled   Boolean  @default(false)
+  trigger   String   @default("KEYWORD") @db.VarChar(24) // NEW_CUSTOMER | KEYWORD
+  keywords  String?  @db.VarChar(500)
+  graph     Json
+  runsCount Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  runs FlowRun[]
+
+  @@index([tenantId, enabled])
+}
+
+model FlowRun {
+  id             String    @id @default(cuid())
+  tenantId       String
+  tenant         Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  flowId         String
+  flow           Flow      @relation(fields: [flowId], references: [id], onDelete: Cascade)
+  conversationId String    @db.VarChar(191)
+  remoteJid      String    @db.VarChar(191)
+  status         String    @db.VarChar(16) // AWAITING | WAITING | DONE | HANDOFF | CANCELLED
+  currentNodeId  String?   @db.VarChar(64)
+  vars           String?   @db.MediumText // encrypted JSON of saved answers
+  attempts       Int       @default(0)
+  cancelOnReply  Boolean   @default(true)
+  resumeAt       DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([tenantId, conversationId, status])
+  @@index([flowId])
 }

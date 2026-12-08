@@ -177,6 +177,7 @@ export function createOutgoingMessagesWorker(
             payload.tenantId,
             payload.remoteJid,
             payload.text,
+            payload.media,
           );
           if (payload.messageId) {
             await rawPrisma.message
@@ -208,6 +209,7 @@ export function createOutgoingMessagesWorker(
             tenantId: payload.tenantId,
             remoteJid: payload.remoteJid,
             text: payload.text,
+            media: payload.media,
           });
           if (payload.messageId) {
             await rawPrisma.message

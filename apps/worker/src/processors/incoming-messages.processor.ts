@@ -30,6 +30,7 @@ import {
   QUEUE_NAMES,
 } from '@replymate/shared';
 import type { WorkerEnv } from '../config/env.schema';
+import { handleInboundForFlows, type FlowTimerJobPayload, type InboundFlowOutcome } from '../flows/flow-runner';
 
 const logger = createRedactedLogger('worker-wa-inbound-queue');
 
@@ -45,7 +46,12 @@ export interface IncomingWorkerDeps {
   appUrl: string;
   /** Optional client for the topic check (tests); defaults to the business's AI provider. */
   guardClient?: Pick<LlmClient, 'chatComplete'>;
+  /** Queue for flow "wait" steps; without it, waits never resume. */
+  flowTimerQueue?: Pick<Queue<FlowTimerJobPayload>, 'add'>;
 }
+
+/** Results after which an open flow menu is shown again. */
+const REPROMPT_AFTER = new Set(['AI_REPLIED', 'GUARD_BLOCKED', 'QUOTA_EXCEEDED', 'GUARD_TOO_LONG']);
 
 function getPeriodKey(date = new Date()): string {
   return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
@@ -465,33 +471,447 @@ export async function processIncomingWhatsAppMessage(
         content: m.content,
       }));
 
-    // Handle media without text/transcript gracefully via human handoff
-    const queryText = payload.messageType === 'AUDIO' ? (transcript ?? '') : payload.text.trim();
-    if (!queryText) {
-      const reason =
-        payload.messageType === 'AUDIO'
-          ? 'Customer sent a voice note that could not be transcribed.'
-          : 'Customer sent an image without caption.';
-      await triggerHandoff({
-        reason,
-        customerPromptText: storedContent,
-        bubblesToSend: [settings.fallbackMessage],
-        history,
+    // 6a. Automation flows (menus, questions, follow-ups) run before topic protection and the AI,
+    // so menu numbers and answers like a name are never treated as off-topic.
+    let flowReprompt: string | undefined;
+    let flowAiText: string | undefined;
+    const flowInput = payload.messageType === 'AUDIO' ? (transcript ?? '') : payload.text.trim();
+    if (flowInput) {
+      const inboundCount = await prisma.message.count({
+        where: { tenantId, conversationId: conversation.id, direction: 'INBOUND' },
       });
-      await scheduleLeadExtraction();
-      return { status: 'MEDIA_HANDOFF', conversationId: conversation.id, bubblesQueued: 1 };
+      const outcome: InboundFlowOutcome = await handleInboundForFlows(
+        {
+          prisma,
+          outgoingQueue: deps.outgoingQueue,
+          flowTimerQueue: deps.flowTimerQueue,
+          notifyInbox: (id) => publishInboxEvent(deps.redis, tenantId, id, 'message'),
+        },
+        { tenantId, conversationId: conversation.id, leadId: lead.id, remoteJid: payload.remoteJid },
+        flowInput,
+        inboundCount <= 1,
+      ).catch((err: unknown) => {
+        logger.warn(
+          { tenantId, errMessage: err instanceof Error ? err.message : 'unknown' },
+          'Flow step failed; continuing with the AI',
+        );
+        return { handled: false };
+      });
+
+      if (outcome.handoff) {
+        await triggerHandoff({
+          reason: 'Customer chose to talk to the team in an automation flow',
+          customerPromptText: flowInput,
+          bubblesToSend: outcome.handoff.text ? [outcome.handoff.text] : [],
+          history,
+        });
+        await scheduleLeadExtraction();
+        return { status: 'FLOW_HANDOFF', conversationId: conversation.id };
+      }
+      if (outcome.handled) {
+        await scheduleLeadExtraction();
+        return { status: 'FLOW_REPLIED', conversationId: conversation.id };
+      }
+      flowReprompt = outcome.reprompt;
+      flowAiText = outcome.aiText;
     }
 
-    // 6b. Topic protection and spam limits (before any AI quota or main AI call).
-    // Records keep only counts and basic info, never message text.
-    const guardDefaults = await loadGuardDefaults(prisma);
-    const guardCfg = resolveGuardSettings(guardDefaults, settings);
-    const recordGuard = async (kind: GuardEventKind, source: string, language?: string) => {
-      await prisma.guardEvent
-        .create({ data: { tenantId, conversationId: conversation.id, kind, source, language: language ?? null } })
-        .catch(() => {});
+    const aiPath = async (): Promise<{ status: string; conversationId?: string; bubblesQueued?: number }> => {
+      // Handle media without text/transcript gracefully via human handoff
+      const queryText = flowAiText ?? (payload.messageType === 'AUDIO' ? (transcript ?? '') : payload.text.trim());
+      if (!queryText) {
+        const reason =
+          payload.messageType === 'AUDIO'
+            ? 'Customer sent a voice note that could not be transcribed.'
+            : 'Customer sent an image without caption.';
+        await triggerHandoff({
+          reason,
+          customerPromptText: storedContent,
+          bubblesToSend: [settings.fallbackMessage],
+          history,
+        });
+        await scheduleLeadExtraction();
+        return { status: 'MEDIA_HANDOFF', conversationId: conversation.id, bubblesQueued: 1 };
+      }
+
+      // 6b. Topic protection and spam limits (before any AI quota or main AI call).
+      // Records keep only counts and basic info, never message text.
+      const guardDefaults = await loadGuardDefaults(prisma);
+      const guardCfg = resolveGuardSettings(guardDefaults, settings);
+      const recordGuard = async (kind: GuardEventKind, source: string, language?: string) => {
+        await prisma.guardEvent
+          .create({ data: { tenantId, conversationId: conversation.id, kind, source, language: language ?? null } })
+          .catch(() => {});
+      };
+      const sendFixedReply = async (text: string, correlation: string) => {
+        const msg = await prisma.message.create({
+          data: {
+            tenantId,
+            conversationId: conversation.id,
+            direction: 'OUTBOUND',
+            senderType: 'AI',
+            messageType: 'TEXT',
+            content: text,
+            status: 'QUEUED',
+            aiModelUsed: 'guard',
+          },
+        });
+        await prisma.conversation.update({
+          where: { id: conversation.id },
+          data: { lastMessageAt: new Date(), lastMessagePreview: text.slice(0, 140) },
+        });
+        await deps.outgoingQueue.add('wa-outbound', {
+          tenantId,
+          remoteJid: payload.remoteJid,
+          text,
+          isOwnerSystemAlert: false,
+          correlationId: `${correlation}_${msg.id}`,
+          messageId: msg.id,
+          conversationId: conversation.id,
+        });
+        await publishInboxEvent(deps.redis, tenantId, conversation.id, 'message');
+      };
+      const guardLang = detectLanguage(queryText);
+
+      if (queryText.length > guardDefaults.maxMessageLength) {
+        await recordGuard('TOO_LONG', 'limits', guardLang);
+        await sendFixedReply(tooLongReply(tenant.businessName, guardLang), 'guard_long');
+        return { status: 'GUARD_TOO_LONG', conversationId: conversation.id, bubblesQueued: 1 };
+      }
+
+      if (conversation.aiMutedUntil && conversation.aiMutedUntil > new Date()) {
+        return { status: 'GUARD_MUTED', conversationId: conversation.id };
+      }
+
+      const inboundLastHour = await prisma.message.count({
+        where: {
+          tenantId,
+          conversationId: conversation.id,
+          direction: 'INBOUND',
+          createdAt: { gte: new Date(Date.now() - 60 * 60 * 1000) },
+        },
+      });
+      if (inboundLastHour > guardDefaults.messagesPerHour) {
+        // Record once when the limit is crossed, not for every spam message
+        if (inboundLastHour === guardDefaults.messagesPerHour + 1) {
+          await recordGuard('RATE_LIMITED', 'limits', guardLang);
+        }
+        return { status: 'GUARD_RATE_LIMITED', conversationId: conversation.id };
+      }
+
+      if (guardCfg.enabled) {
+        const knowledgeTitles = (
+          await prisma.document.findMany({
+            where: { tenantId, status: 'READY' },
+            select: { title: true },
+            orderBy: { createdAt: 'desc' },
+            take: 15,
+          })
+        ).map((d) => d.title);
+        const scope = buildGuardScope({
+          businessName: tenant.businessName,
+          businessDescription: tenant.businessDescription,
+          primaryGoal: settings.primaryGoal,
+          customInstructions: settings.customInstructions,
+          guardSummary: settings.guardSummary,
+          guardAllowedTopics: settings.guardAllowedTopics,
+          guardAvoidTopics: settings.guardAvoidTopics,
+          strictness: guardCfg.strictness,
+          knowledgeTitles,
+        });
+        let guardClient: Pick<LlmClient, 'chatComplete'> | null = deps.guardClient ?? null;
+        if (!guardClient) {
+          try {
+            guardClient = createChatProvider(settings, platformKeys);
+          } catch {
+            guardClient = null;
+          }
+        }
+        const decision = await checkCustomerMessage({
+          message: queryText,
+          history,
+          scope,
+          client: guardClient,
+          model: settings.chatModel,
+        });
+
+        if (decision.usage) {
+          const guardCost = estimateTokenCostMicros({
+            model: decision.usage.model,
+            tokensInput: decision.usage.tokensInput,
+            tokensOutput: decision.usage.tokensOutput,
+          });
+          await prisma.aiUsageLog
+            .create({
+              data: {
+                tenantId,
+                conversationId: conversation.id,
+                provider: settings.provider,
+                model: decision.usage.model,
+                operation: 'GUARD',
+                tokensInput: decision.usage.tokensInput,
+                tokensOutput: decision.usage.tokensOutput,
+                costMicros: guardCost,
+                usedOwnKey: settings.useOwnApiKey,
+              },
+            })
+            .catch(() => {});
+        }
+
+        if (!decision.allowed) {
+          await recordGuard(decision.eventKind ?? 'OFF_TOPIC', decision.source, decision.language);
+
+          // Repeated off-topic messages within an hour pause AI replies for this customer
+          const now = new Date();
+          const withinWindow = conversation.guardStrikeAt && now.getTime() - conversation.guardStrikeAt.getTime() < 60 * 60 * 1000;
+          const strikes = (withinWindow ? conversation.guardStrikes : 0) + 1;
+          const mute = strikes >= guardDefaults.strikeLimit;
+          await prisma.conversation.update({
+            where: { id: conversation.id },
+            data: mute
+              ? { guardStrikes: 0, guardStrikeAt: null, aiMutedUntil: new Date(now.getTime() + guardDefaults.muteMinutes * 60 * 1000) }
+              : { guardStrikes: strikes, guardStrikeAt: now },
+          });
+          if (mute) await recordGuard('MUTED', 'limits', decision.language);
+
+          await sendFixedReply(
+            offTopicReply({
+              businessName: tenant.businessName,
+              language: decision.language,
+              customReply: settings.guardOffTopicReply,
+              platformReply: guardDefaults.offTopicReply,
+            }),
+            'guard',
+          );
+          return { status: 'GUARD_BLOCKED', conversationId: conversation.id, bubblesQueued: 1 };
+        }
+
+        if (conversation.guardStrikes > 0) {
+          await prisma.conversation
+            .update({ where: { id: conversation.id }, data: { guardStrikes: 0, guardStrikeAt: null } })
+            .catch(() => {});
+        }
+      }
+
+      // 7. Atomically verify and consume monthly AI reply quota
+      const monthlyLimit = tenant.overrideMonthlyReplies ?? tenant.plan.monthlyReplies;
+      const quotaOutcome = await prisma.$transaction(async (tx) => {
+        await tx.tenantUsage.upsert({
+          where: { tenantId_periodKey: { tenantId, periodKey } },
+          create: { tenantId, periodKey },
+          update: {},
+        });
+
+        const updated = await tx.tenantUsage.updateMany({
+          where: {
+            tenantId,
+            periodKey,
+            aiRepliesUsed: { lt: monthlyLimit },
+          },
+          data: { aiRepliesUsed: { increment: 1 } },
+        });
+
+        if (updated.count === 1) {
+          return { allowed: true as const };
+        }
+
+        const usageNow = await tx.tenantUsage.findUniqueOrThrow({
+          where: { tenantId_periodKey: { tenantId, periodKey } },
+        });
+
+        const notifyClaim = await tx.tenantUsage.updateMany({
+          where: {
+            tenantId,
+            periodKey,
+            limitReachedNotifiedAt: null,
+          },
+          data: { limitReachedNotifiedAt: new Date() },
+        });
+
+        let ownerToNotify: { id: string; email: string; name: string } | null = null;
+        if (notifyClaim.count === 1) {
+          ownerToNotify = await tx.user.findFirst({
+            where: { tenantId, role: 'CLIENT_OWNER', status: 'ACTIVE' },
+            select: { id: true, email: true, name: true },
+          });
+          await tx.notification.create({
+            data: {
+              tenantId,
+              userId: ownerToNotify?.id ?? null,
+              type: 'USAGE_LIMIT_REACHED',
+              title: 'Monthly AI reply limit reached',
+              body: `You have reached your monthly quota of ${monthlyLimit} AI replies for ${periodKey}. AI auto-replies are paused until renewal or upgrade.`,
+              metadata: { periodKey, used: usageNow.aiRepliesUsed, limit: monthlyLimit },
+            },
+          });
+        }
+
+        return {
+          allowed: false as const,
+          used: usageNow.aiRepliesUsed,
+          ownerToNotify,
+          shouldNotifyEmail: notifyClaim.count === 1,
+        };
+      });
+
+      if (!quotaOutcome.allowed) {
+        if (quotaOutcome.shouldNotifyEmail && quotaOutcome.ownerToNotify) {
+          await deps.emailQueue.add('send-usage-limit-alert', {
+            kind: 'SEND_USAGE_LIMIT_ALERT',
+            tenantId,
+            toEmail: quotaOutcome.ownerToNotify.email,
+            ownerName: quotaOutcome.ownerToNotify.name,
+            businessName: tenant.businessName,
+            periodKey,
+            usedReplies: quotaOutcome.used,
+            monthlyLimit,
+            dashboardUrl: `${deps.appUrl}/dashboard`,
+          });
+        }
+        await scheduleLeadExtraction();
+        return { status: 'QUOTA_EXCEEDED', conversationId: conversation.id };
+      }
+
+      // 8. Run Query Rewrite + Hybrid pgvector/FTS RAG + Structured Reply
+      const ragOutput = await deps.ragService.generateGroundedReply({
+        tenantId,
+        query: queryText,
+        source: 'WHATSAPP',
+        conversationId: conversation.id,
+        history,
+        platformKeys,
+        prisma,
+      });
+
+      if (ragOutput.guardFiltered) {
+        await recordGuard('OUTPUT_FILTERED', 'output', detectLanguage(queryText));
+      }
+
+      const bubbles = ragOutput.messages.slice(0, 3);
+      const chunkIds = ragOutput.sources.map((s) => s.chunkId);
+      const lastBubbleText = bubbles[bubbles.length - 1] ?? settings.fallbackMessage;
+
+      const createdMessages = await prisma.$transaction(async (tx) => {
+        if (ragOutput.usageRecords.length > 0) {
+          await tx.aiUsageLog.createMany({
+            data: ragOutput.usageRecords.map((u) => ({
+              tenantId,
+              conversationId: conversation.id,
+              provider: u.provider,
+              model: u.model,
+              operation: u.operation,
+              tokensInput: u.tokensInput,
+              tokensOutput: u.tokensOutput,
+              costMicros: u.costMicros,
+              usedOwnKey: u.usedOwnKey,
+            })),
+          });
+        }
+
+        await tx.tenantUsage.upsert({
+          where: { tenantId_periodKey: { tenantId, periodKey } },
+          create: {
+            tenantId,
+            periodKey,
+            tokensInput: ragOutput.tokensInput,
+            tokensOutput: ragOutput.tokensOutput,
+            estimatedCostMicros: ragOutput.estimatedCostMicros,
+          },
+          update: {
+            tokensInput: { increment: ragOutput.tokensInput },
+            tokensOutput: { increment: ragOutput.tokensOutput },
+            estimatedCostMicros: { increment: ragOutput.estimatedCostMicros },
+          },
+        });
+
+        const saved = [];
+        for (let i = 0; i < bubbles.length; i++) {
+          const msg = await tx.message.create({
+            data: {
+              tenantId,
+              conversationId: conversation.id,
+              direction: 'OUTBOUND',
+              senderType: 'AI',
+              messageType: 'TEXT',
+              content: bubbles[i]!,
+              status: 'QUEUED',
+              aiModelUsed: ragOutput.modelUsed,
+              confidenceScore: ragOutput.confidence,
+              ragChunkIds: chunkIds,
+              ...(i === 0
+                ? {
+                    tokensPrompt: ragOutput.tokensInput,
+                    tokensCompletion: ragOutput.tokensOutput,
+                    estimatedCostMicros: ragOutput.estimatedCostMicros,
+                  }
+                : {}),
+            },
+          });
+          saved.push(msg);
+        }
+
+        await tx.conversation.update({
+          where: { id: conversation.id },
+          data: {
+            lastMessageAt: new Date(),
+            lastMessagePreview: lastBubbleText.slice(0, 140),
+          },
+        });
+
+        return saved;
+      });
+
+      for (const msg of createdMessages) {
+        await deps.outgoingQueue.add('wa-outbound', {
+          tenantId,
+          remoteJid: payload.remoteJid,
+          text: msg.content,
+          isOwnerSystemAlert: false,
+          correlationId: `ai_${msg.id}`,
+          messageId: msg.id,
+          conversationId: conversation.id,
+        });
+      }
+
+      const needsHandoff =
+        ragOutput.handoff ||
+        ragOutput.usedFallback ||
+        ragOutput.confidence < settings.minConfidenceThreshold;
+
+      if (needsHandoff) {
+        await triggerHandoff({
+          reason:
+            ragOutput.handoffReason ||
+            `Low AI confidence (${Math.round(ragOutput.confidence * 100)}%).`,
+          customerPromptText: queryText,
+          history,
+        });
+      } else {
+        await publishInboxEvent(deps.redis, tenantId, conversation.id, 'message');
+      }
+
+      await scheduleLeadExtraction();
+
+      logger.info(
+        {
+          tenantId,
+          conversationId: conversation.id,
+          bubblesQueued: createdMessages.length,
+          handoff: needsHandoff,
+        },
+        'Processed incoming WhatsApp message through AI RAG pipeline',
+      );
+
+      return {
+        status: needsHandoff ? 'AI_REPLIED_WITH_HANDOFF' : 'AI_REPLIED',
+        conversationId: conversation.id,
+        bubblesQueued: createdMessages.length,
+      };
     };
-    const sendFixedReply = async (text: string, correlation: string) => {
+
+    const aiResult = await aiPath();
+    if (flowReprompt && REPROMPT_AFTER.has(aiResult.status)) {
+      // Re-show the open menu after the AI's answer so the customer can carry on
       const msg = await prisma.message.create({
         data: {
           tenantId,
@@ -499,362 +919,22 @@ export async function processIncomingWhatsAppMessage(
           direction: 'OUTBOUND',
           senderType: 'AI',
           messageType: 'TEXT',
-          content: text,
+          content: flowReprompt,
           status: 'QUEUED',
-          aiModelUsed: 'guard',
+          aiModelUsed: 'flow',
         },
-      });
-      await prisma.conversation.update({
-        where: { id: conversation.id },
-        data: { lastMessageAt: new Date(), lastMessagePreview: text.slice(0, 140) },
       });
       await deps.outgoingQueue.add('wa-outbound', {
         tenantId,
         remoteJid: payload.remoteJid,
-        text,
+        text: flowReprompt,
         isOwnerSystemAlert: false,
-        correlationId: `${correlation}_${msg.id}`,
-        messageId: msg.id,
-        conversationId: conversation.id,
-      });
-      await publishInboxEvent(deps.redis, tenantId, conversation.id, 'message');
-    };
-    const guardLang = detectLanguage(queryText);
-
-    if (queryText.length > guardDefaults.maxMessageLength) {
-      await recordGuard('TOO_LONG', 'limits', guardLang);
-      await sendFixedReply(tooLongReply(tenant.businessName, guardLang), 'guard_long');
-      return { status: 'GUARD_TOO_LONG', conversationId: conversation.id, bubblesQueued: 1 };
-    }
-
-    if (conversation.aiMutedUntil && conversation.aiMutedUntil > new Date()) {
-      return { status: 'GUARD_MUTED', conversationId: conversation.id };
-    }
-
-    const inboundLastHour = await prisma.message.count({
-      where: {
-        tenantId,
-        conversationId: conversation.id,
-        direction: 'INBOUND',
-        createdAt: { gte: new Date(Date.now() - 60 * 60 * 1000) },
-      },
-    });
-    if (inboundLastHour > guardDefaults.messagesPerHour) {
-      // Record once when the limit is crossed, not for every spam message
-      if (inboundLastHour === guardDefaults.messagesPerHour + 1) {
-        await recordGuard('RATE_LIMITED', 'limits', guardLang);
-      }
-      return { status: 'GUARD_RATE_LIMITED', conversationId: conversation.id };
-    }
-
-    if (guardCfg.enabled) {
-      const knowledgeTitles = (
-        await prisma.document.findMany({
-          where: { tenantId, status: 'READY' },
-          select: { title: true },
-          orderBy: { createdAt: 'desc' },
-          take: 15,
-        })
-      ).map((d) => d.title);
-      const scope = buildGuardScope({
-        businessName: tenant.businessName,
-        businessDescription: tenant.businessDescription,
-        primaryGoal: settings.primaryGoal,
-        customInstructions: settings.customInstructions,
-        guardSummary: settings.guardSummary,
-        guardAllowedTopics: settings.guardAllowedTopics,
-        guardAvoidTopics: settings.guardAvoidTopics,
-        strictness: guardCfg.strictness,
-        knowledgeTitles,
-      });
-      let guardClient: Pick<LlmClient, 'chatComplete'> | null = deps.guardClient ?? null;
-      if (!guardClient) {
-        try {
-          guardClient = createChatProvider(settings, platformKeys);
-        } catch {
-          guardClient = null;
-        }
-      }
-      const decision = await checkCustomerMessage({
-        message: queryText,
-        history,
-        scope,
-        client: guardClient,
-        model: settings.chatModel,
-      });
-
-      if (decision.usage) {
-        const guardCost = estimateTokenCostMicros({
-          model: decision.usage.model,
-          tokensInput: decision.usage.tokensInput,
-          tokensOutput: decision.usage.tokensOutput,
-        });
-        await prisma.aiUsageLog
-          .create({
-            data: {
-              tenantId,
-              conversationId: conversation.id,
-              provider: settings.provider,
-              model: decision.usage.model,
-              operation: 'GUARD',
-              tokensInput: decision.usage.tokensInput,
-              tokensOutput: decision.usage.tokensOutput,
-              costMicros: guardCost,
-              usedOwnKey: settings.useOwnApiKey,
-            },
-          })
-          .catch(() => {});
-      }
-
-      if (!decision.allowed) {
-        await recordGuard(decision.eventKind ?? 'OFF_TOPIC', decision.source, decision.language);
-
-        // Repeated off-topic messages within an hour pause AI replies for this customer
-        const now = new Date();
-        const withinWindow = conversation.guardStrikeAt && now.getTime() - conversation.guardStrikeAt.getTime() < 60 * 60 * 1000;
-        const strikes = (withinWindow ? conversation.guardStrikes : 0) + 1;
-        const mute = strikes >= guardDefaults.strikeLimit;
-        await prisma.conversation.update({
-          where: { id: conversation.id },
-          data: mute
-            ? { guardStrikes: 0, guardStrikeAt: null, aiMutedUntil: new Date(now.getTime() + guardDefaults.muteMinutes * 60 * 1000) }
-            : { guardStrikes: strikes, guardStrikeAt: now },
-        });
-        if (mute) await recordGuard('MUTED', 'limits', decision.language);
-
-        await sendFixedReply(
-          offTopicReply({
-            businessName: tenant.businessName,
-            language: decision.language,
-            customReply: settings.guardOffTopicReply,
-            platformReply: guardDefaults.offTopicReply,
-          }),
-          'guard',
-        );
-        return { status: 'GUARD_BLOCKED', conversationId: conversation.id, bubblesQueued: 1 };
-      }
-
-      if (conversation.guardStrikes > 0) {
-        await prisma.conversation
-          .update({ where: { id: conversation.id }, data: { guardStrikes: 0, guardStrikeAt: null } })
-          .catch(() => {});
-      }
-    }
-
-    // 7. Atomically verify and consume monthly AI reply quota
-    const monthlyLimit = tenant.overrideMonthlyReplies ?? tenant.plan.monthlyReplies;
-    const quotaOutcome = await prisma.$transaction(async (tx) => {
-      await tx.tenantUsage.upsert({
-        where: { tenantId_periodKey: { tenantId, periodKey } },
-        create: { tenantId, periodKey },
-        update: {},
-      });
-
-      const updated = await tx.tenantUsage.updateMany({
-        where: {
-          tenantId,
-          periodKey,
-          aiRepliesUsed: { lt: monthlyLimit },
-        },
-        data: { aiRepliesUsed: { increment: 1 } },
-      });
-
-      if (updated.count === 1) {
-        return { allowed: true as const };
-      }
-
-      const usageNow = await tx.tenantUsage.findUniqueOrThrow({
-        where: { tenantId_periodKey: { tenantId, periodKey } },
-      });
-
-      const notifyClaim = await tx.tenantUsage.updateMany({
-        where: {
-          tenantId,
-          periodKey,
-          limitReachedNotifiedAt: null,
-        },
-        data: { limitReachedNotifiedAt: new Date() },
-      });
-
-      let ownerToNotify: { id: string; email: string; name: string } | null = null;
-      if (notifyClaim.count === 1) {
-        ownerToNotify = await tx.user.findFirst({
-          where: { tenantId, role: 'CLIENT_OWNER', status: 'ACTIVE' },
-          select: { id: true, email: true, name: true },
-        });
-        await tx.notification.create({
-          data: {
-            tenantId,
-            userId: ownerToNotify?.id ?? null,
-            type: 'USAGE_LIMIT_REACHED',
-            title: 'Monthly AI reply limit reached',
-            body: `You have reached your monthly quota of ${monthlyLimit} AI replies for ${periodKey}. AI auto-replies are paused until renewal or upgrade.`,
-            metadata: { periodKey, used: usageNow.aiRepliesUsed, limit: monthlyLimit },
-          },
-        });
-      }
-
-      return {
-        allowed: false as const,
-        used: usageNow.aiRepliesUsed,
-        ownerToNotify,
-        shouldNotifyEmail: notifyClaim.count === 1,
-      };
-    });
-
-    if (!quotaOutcome.allowed) {
-      if (quotaOutcome.shouldNotifyEmail && quotaOutcome.ownerToNotify) {
-        await deps.emailQueue.add('send-usage-limit-alert', {
-          kind: 'SEND_USAGE_LIMIT_ALERT',
-          tenantId,
-          toEmail: quotaOutcome.ownerToNotify.email,
-          ownerName: quotaOutcome.ownerToNotify.name,
-          businessName: tenant.businessName,
-          periodKey,
-          usedReplies: quotaOutcome.used,
-          monthlyLimit,
-          dashboardUrl: `${deps.appUrl}/dashboard`,
-        });
-      }
-      await scheduleLeadExtraction();
-      return { status: 'QUOTA_EXCEEDED', conversationId: conversation.id };
-    }
-
-    // 8. Run Query Rewrite + Hybrid pgvector/FTS RAG + Structured Reply
-    const ragOutput = await deps.ragService.generateGroundedReply({
-      tenantId,
-      query: queryText,
-      source: 'WHATSAPP',
-      conversationId: conversation.id,
-      history,
-      platformKeys,
-      prisma,
-    });
-
-    if (ragOutput.guardFiltered) {
-      await recordGuard('OUTPUT_FILTERED', 'output', detectLanguage(queryText));
-    }
-
-    const bubbles = ragOutput.messages.slice(0, 3);
-    const chunkIds = ragOutput.sources.map((s) => s.chunkId);
-    const lastBubbleText = bubbles[bubbles.length - 1] ?? settings.fallbackMessage;
-
-    const createdMessages = await prisma.$transaction(async (tx) => {
-      if (ragOutput.usageRecords.length > 0) {
-        await tx.aiUsageLog.createMany({
-          data: ragOutput.usageRecords.map((u) => ({
-            tenantId,
-            conversationId: conversation.id,
-            provider: u.provider,
-            model: u.model,
-            operation: u.operation,
-            tokensInput: u.tokensInput,
-            tokensOutput: u.tokensOutput,
-            costMicros: u.costMicros,
-            usedOwnKey: u.usedOwnKey,
-          })),
-        });
-      }
-
-      await tx.tenantUsage.upsert({
-        where: { tenantId_periodKey: { tenantId, periodKey } },
-        create: {
-          tenantId,
-          periodKey,
-          tokensInput: ragOutput.tokensInput,
-          tokensOutput: ragOutput.tokensOutput,
-          estimatedCostMicros: ragOutput.estimatedCostMicros,
-        },
-        update: {
-          tokensInput: { increment: ragOutput.tokensInput },
-          tokensOutput: { increment: ragOutput.tokensOutput },
-          estimatedCostMicros: { increment: ragOutput.estimatedCostMicros },
-        },
-      });
-
-      const saved = [];
-      for (let i = 0; i < bubbles.length; i++) {
-        const msg = await tx.message.create({
-          data: {
-            tenantId,
-            conversationId: conversation.id,
-            direction: 'OUTBOUND',
-            senderType: 'AI',
-            messageType: 'TEXT',
-            content: bubbles[i]!,
-            status: 'QUEUED',
-            aiModelUsed: ragOutput.modelUsed,
-            confidenceScore: ragOutput.confidence,
-            ragChunkIds: chunkIds,
-            ...(i === 0
-              ? {
-                  tokensPrompt: ragOutput.tokensInput,
-                  tokensCompletion: ragOutput.tokensOutput,
-                  estimatedCostMicros: ragOutput.estimatedCostMicros,
-                }
-              : {}),
-          },
-        });
-        saved.push(msg);
-      }
-
-      await tx.conversation.update({
-        where: { id: conversation.id },
-        data: {
-          lastMessageAt: new Date(),
-          lastMessagePreview: lastBubbleText.slice(0, 140),
-        },
-      });
-
-      return saved;
-    });
-
-    for (const msg of createdMessages) {
-      await deps.outgoingQueue.add('wa-outbound', {
-        tenantId,
-        remoteJid: payload.remoteJid,
-        text: msg.content,
-        isOwnerSystemAlert: false,
-        correlationId: `ai_${msg.id}`,
+        correlationId: `flow_reprompt_${msg.id}`,
         messageId: msg.id,
         conversationId: conversation.id,
       });
     }
-
-    const needsHandoff =
-      ragOutput.handoff ||
-      ragOutput.usedFallback ||
-      ragOutput.confidence < settings.minConfidenceThreshold;
-
-    if (needsHandoff) {
-      await triggerHandoff({
-        reason:
-          ragOutput.handoffReason ||
-          `Low AI confidence (${Math.round(ragOutput.confidence * 100)}%).`,
-        customerPromptText: queryText,
-        history,
-      });
-    } else {
-      await publishInboxEvent(deps.redis, tenantId, conversation.id, 'message');
-    }
-
-    await scheduleLeadExtraction();
-
-    logger.info(
-      {
-        tenantId,
-        conversationId: conversation.id,
-        bubblesQueued: createdMessages.length,
-        handoff: needsHandoff,
-      },
-      'Processed incoming WhatsApp message through AI RAG pipeline',
-    );
-
-    return {
-      status: needsHandoff ? 'AI_REPLIED_WITH_HANDOFF' : 'AI_REPLIED',
-      conversationId: conversation.id,
-      bubblesQueued: createdMessages.length,
-    };
+    return aiResult;
   });
 }
 
@@ -866,6 +946,7 @@ export function createIncomingMessagesWorker(params: {
   outgoingQueue: Queue<OutgoingMessageJobPayload>;
   leadExtractionQueue: Queue<LeadExtractionJobPayload>;
   storage: ObjectStorageService;
+  flowTimerQueue?: Queue<FlowTimerJobPayload>;
 }): Worker {
   const rawPrisma = getRawPrismaClient();
   const ragService = new RagPipelineService();
@@ -886,6 +967,7 @@ export function createIncomingMessagesWorker(params: {
     ragService,
     platformKeys,
     appUrl: params.env.APP_URL,
+    flowTimerQueue: params.flowTimerQueue,
   };
 
   const worker = new Worker(

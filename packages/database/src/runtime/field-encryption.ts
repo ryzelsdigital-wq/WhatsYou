@@ -19,6 +19,7 @@ export const ENCRYPTED_STRING_FIELDS: Record<string, readonly string[]> = {
   Message: ['content', 'transcript'],
   Conversation: ['lastMessagePreview', 'handoffReason'],
   Lead: ['summary', 'notes'],
+  FlowRun: ['vars'],
   UnansweredQuestion: ['questionText'],
   Notification: ['body'],
 };

@@ -98,13 +98,14 @@ export class WhatsAppSessionManager {
           tenantId: string;
           remoteJid?: string;
           text?: string;
+          media?: { storageKey: string; mimeType: string; fileName: string };
         };
         if (cmd.action === 'LOGOUT') {
           void this.logoutSession(cmd.tenantId);
         } else if (cmd.action === 'STOP') {
           void this.stopSession(cmd.tenantId);
-        } else if (cmd.action === 'SEND' && cmd.remoteJid && cmd.text) {
-          void this.sendTextMessage(cmd.tenantId, cmd.remoteJid, cmd.text);
+        } else if (cmd.action === 'SEND' && cmd.remoteJid && (cmd.text || cmd.media)) {
+          void this.sendTextMessage(cmd.tenantId, cmd.remoteJid, cmd.text ?? '', cmd.media);
         }
       } catch (err) {
         logger.warn(
@@ -121,7 +122,13 @@ export class WhatsAppSessionManager {
 
   async forwardShardCommand(
     ownerWorkerId: string,
-    command: { action: 'LOGOUT' | 'STOP' | 'SEND'; tenantId: string; remoteJid?: string; text?: string },
+    command: {
+      action: 'LOGOUT' | 'STOP' | 'SEND';
+      tenantId: string;
+      remoteJid?: string;
+      text?: string;
+      media?: { storageKey: string; mimeType: string; fileName: string };
+    },
   ): Promise<void> {
     await this.pubRedis.publish(`wa:ctrl:${ownerWorkerId}`, JSON.stringify(command));
   }
@@ -686,7 +693,12 @@ export class WhatsAppSessionManager {
     logger.info({ tenantId }, 'WhatsApp session logged out cleanly and credentials deleted');
   }
 
-  async sendTextMessage(tenantId: string, remoteJid: string, text: string): Promise<{ messageId: string | null }> {
+  async sendTextMessage(
+    tenantId: string,
+    remoteJid: string,
+    text: string,
+    media?: { storageKey: string; mimeType: string; fileName: string },
+  ): Promise<{ messageId: string | null }> {
     const sock = this.getActiveSocket(tenantId);
     if (!sock) {
       throw new Error(`WhatsApp socket is not connected on this worker for tenant ${tenantId}.`);
@@ -700,6 +712,22 @@ export class WhatsAppSessionManager {
       await sock.sendPresenceUpdate('paused', remoteJid);
     } catch {
       // Presence errors should not abort sending a valid reply
+    }
+
+    if (media) {
+      // Files must belong to this business: storage keys are always tenant-prefixed
+      if (!media.storageKey.startsWith(`tenants/${tenantId}/`)) {
+        throw new Error('Refusing to send a file that belongs to another business.');
+      }
+      const buffer = await this.storage.downloadBuffer(media.storageKey);
+      const caption = text || undefined;
+      const content = media.mimeType.startsWith('image/')
+        ? { image: buffer, caption, mimetype: media.mimeType }
+        : media.mimeType.startsWith('video/')
+          ? { video: buffer, caption, mimetype: media.mimeType }
+          : { document: buffer, mimetype: media.mimeType, fileName: media.fileName, caption };
+      const sentMedia = await sock.sendMessage(remoteJid, content);
+      return { messageId: sentMedia?.key?.id ?? null };
     }
 
     const sent = await sock.sendMessage(remoteJid, { text });

@@ -9,6 +9,7 @@ export const QUEUE_NAMES = {
   SHEETS_SYNC: 'sheets-sync',
   LEAD_EXPORT: 'lead-export',
   DAILY_SUMMARY: 'daily-summary',
+  FLOW_TIMERS: 'flow-timers',
 } as const;
 
 export const EMAIL_JOB_NAMES = {

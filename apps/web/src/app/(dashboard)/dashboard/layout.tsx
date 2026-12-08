@@ -11,6 +11,7 @@ import {
   MessagesSquare,
   Sparkles,
   Users,
+  Workflow,
 } from 'lucide-react';
 import { AppShell, ShellLoading, type NavItem } from '@/components/shell/app-shell';
 import { apiFetch } from '@/lib/api-client';
@@ -22,6 +23,7 @@ const NAV_ITEMS: NavItem[] = [
   { href: '/dashboard/leads', label: 'Leads', icon: Users },
   { href: '/dashboard/knowledge-base', label: 'Knowledge', icon: BookOpen },
   { href: '/dashboard/agent-settings', label: 'Assistant', icon: Sparkles },
+  { href: '/dashboard/flows', label: 'Flows', icon: Workflow },
   { href: '/dashboard/whatsapp', label: 'WhatsApp', icon: MessageCircle },
   { href: '/dashboard/analytics', label: 'Analytics', icon: ChartNoAxesColumn },
 ];

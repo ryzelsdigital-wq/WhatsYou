@@ -7,6 +7,7 @@ import { TenantContextInterceptor } from './common/interceptors/tenant-context.i
 import { AdminModule } from './modules/admin/admin.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { AuthModule } from './modules/auth/auth.module';
+import { FlowsModule } from './modules/flows/flows.module';
 import { HealthModule } from './modules/health/health.module';
 import { InboxModule } from './modules/inbox/inbox.module';
 import { KnowledgeBaseModule } from './modules/knowledge-base/knowledge-base.module';
@@ -34,6 +35,7 @@ import { QueuesModule } from './queues/queues.module';
     LeadsModule,
     SheetsModule,
     AnalyticsModule,
+    FlowsModule,
     TeamModule,
   ],
   providers: [

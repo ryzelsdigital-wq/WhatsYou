@@ -40,13 +40,22 @@ export const outgoingMessageJobSchema = z
         (jid) => !jid.endsWith('@g.us') && !jid.endsWith('@broadcast') && !jid.endsWith('@newsletter'),
         'Group, broadcast, and newsletter JIDs are blocked by anti-ban policy.',
       ),
-    text: z.string().trim().min(1).max(4096),
+    // Caption when media is attached; may be empty only then
+    text: z.string().trim().max(4096),
+    media: z
+      .object({
+        storageKey: z.string().min(1).max(500),
+        mimeType: z.string().min(1).max(120),
+        fileName: z.string().min(1).max(200),
+      })
+      .optional(),
     isOwnerSystemAlert: z.boolean().default(false),
     correlationId: z.string().optional(),
     messageId: z.string().optional(),
     conversationId: z.string().optional(),
   })
-  .strict();
+  .strict()
+  .refine((p) => p.text.length > 0 || !!p.media, { message: 'Message text cannot be empty.', path: ['text'] });
 export type OutgoingMessageJobPayload = z.infer<typeof outgoingMessageJobSchema>;
 
 export const sendWhatsAppMessageInputSchema = z.object({

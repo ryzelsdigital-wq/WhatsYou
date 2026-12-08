@@ -10,4 +10,5 @@ export * from './schemas/knowledge-base.schema';
 export * from './schemas/inbox.schema';
 export * from './schemas/leads-analytics.schema';
 export * from './schemas/team.schema';
+export * from './schemas/flow.schema';
 export * from './types/api';

@@ -1,3 +1,5 @@
+import { createFlowTimersWorker } from './processors/flow-timers.processor';
+import type { FlowTimerJobPayload } from './flows/flow-runner';
 import path from 'node:path';
 import dotenv from 'dotenv';
 import { Queue } from '@replymate/database';
@@ -73,6 +75,9 @@ export async function startWorker(): Promise<void> {
   const dailySummaryQueue = new Queue<DailySummaryJobPayload>(QUEUE_NAMES.DAILY_SUMMARY, {
     connection: redis,
   });
+  const flowTimerQueue = new Queue<FlowTimerJobPayload>(QUEUE_NAMES.FLOW_TIMERS, {
+    connection: redis,
+  });
 
   const storage = new ObjectStorageService({
     accountId: env.R2_ACCOUNT_ID,
@@ -101,6 +106,7 @@ export async function startWorker(): Promise<void> {
     outgoingQueue,
     leadExtractionQueue,
     storage,
+    flowTimerQueue,
   });
   const outgoingWorker = createOutgoingMessagesWorker(redis, redis, sessionManager);
   const knowledgeWorker = createKnowledgeIngestionWorker(redis, env, storage);
@@ -109,6 +115,7 @@ export async function startWorker(): Promise<void> {
   const sheetsSyncWorker = createSheetsSyncWorker(redis, env);
   const leadExportWorker = createLeadExportWorker(redis, storage);
   const dailySummaryWorker = createDailySummaryWorker(redis, env, outgoingQueue);
+  const flowTimersWorker = createFlowTimersWorker({ connection: redis, redis, outgoingQueue, flowTimerQueue });
 
   await dailySummaryQueue.upsertJobScheduler(
     'daily-summary-cron',
@@ -141,6 +148,7 @@ export async function startWorker(): Promise<void> {
         QUEUE_NAMES.SHEETS_SYNC,
         QUEUE_NAMES.LEAD_EXPORT,
         QUEUE_NAMES.DAILY_SUMMARY,
+        QUEUE_NAMES.FLOW_TIMERS,
       ],
     },
     'ReplyMate worker started',
@@ -159,6 +167,7 @@ export async function startWorker(): Promise<void> {
       sheetsSyncWorker.close(),
       leadExportWorker.close(),
       dailySummaryWorker.close(),
+      flowTimersWorker.close(),
     ]);
     await sessionManager.shutdownAll();
     await incomingQueue.close();
