@@ -22,6 +22,7 @@ export {
 export {
   searchTenantKnowledgeChunks,
   encodeEmbedding,
+  decodeEmbedding,
   type HybridSearchParams,
   type HybridSearchResult,
 } from './vector-search';

@@ -248,6 +248,7 @@ model Tenant {
   googleSheetIntegration GoogleSheetIntegration?
   exportJobs             ExportJob[]
   flows                  Flow[]
+  answerCache            AnswerCache[]
   flowRuns               FlowRun[]
 
   @@index([planId])
@@ -465,6 +466,7 @@ model TenantAiSettings {
   autoReplyEnabled       Boolean  @default(true)
   replyDebounceMs        Int      @default(1500)
   // Topic protection (all optional: empty means platform defaults / auto scope)
+  answerCacheEnabled Boolean @default(true) // reuse confident answers to repeated questions
   guardEnabled           Boolean?
   guardStrictness        String?  @db.VarChar(16)
   guardSummary           String?  @db.MediumText
@@ -933,4 +935,21 @@ model FlowRun {
 
   @@index([tenantId, conversationId, status])
   @@index([flowId])
+}
+
+// Saved answers reused for repeated customer questions (per business, encrypted)
+model AnswerCache {
+  id         String   @id @default(cuid())
+  tenantId   String
+  tenant     Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  language   String   @db.VarChar(12)
+  embedModel String   @db.VarChar(100)
+  question   String   @db.MediumText // encrypted standalone question
+  answer     String   @db.MediumText // encrypted JSON array of message bubbles
+  embedding  Bytes    @db.MediumBlob // float32 little-endian
+  hits       Int      @default(0)
+  lastUsedAt DateTime @default(now())
+  createdAt  DateTime @default(now())
+
+  @@index([tenantId, language, createdAt])
 }

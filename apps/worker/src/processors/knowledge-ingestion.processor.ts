@@ -160,6 +160,9 @@ export function createKnowledgeIngestionWorker(
               })),
             });
 
+            // Knowledge changed: saved answers may be out of date
+            await tx.answerCache.deleteMany({ where: { tenantId: payload.tenantId } });
+
             const totalTenantChunks = await tx.documentChunk.count({
               where: { tenantId: payload.tenantId },
             });

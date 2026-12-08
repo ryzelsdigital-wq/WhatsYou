@@ -108,6 +108,7 @@ export const updateAiSettingsSchema = z.object({
     .string()
     .regex(/^\d{2}:\d{2}$/, 'Use HH:MM 24h format')
     .optional(),
+  answerCacheEnabled: z.boolean().optional(),
   // Topic protection (all optional; empty means "work it out automatically")
   guardEnabled: z.boolean().optional(),
   guardStrictness: z.enum(['strict', 'relaxed']).optional(),
@@ -212,6 +213,8 @@ export interface AiSettingsDto {
   ownerAlertPhone: string | null;
   dailySummaryEnabled: boolean;
   dailySummaryTime: string;
+  /** Reuse confident answers when customers repeat a question. */
+  answerCacheEnabled: boolean;
   guardEnabled: boolean;
   guardStrictness: 'strict' | 'relaxed';
   guardSummary: string | null;

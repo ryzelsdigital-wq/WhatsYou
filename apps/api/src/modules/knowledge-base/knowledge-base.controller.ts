@@ -139,4 +139,16 @@ export class KnowledgeBaseController {
   suggestGuardTopics(): Promise<GuardSuggestionDto> {
     return this.kbService.suggestGuardTopics();
   }
+
+  @Roles('CLIENT_OWNER', 'CLIENT_AGENT')
+  @Get('answer-memory')
+  answerMemoryStats() {
+    return this.kbService.answerMemoryStats();
+  }
+
+  @Roles('CLIENT_OWNER')
+  @Delete('answer-memory')
+  clearAnswerMemory() {
+    return this.kbService.clearAnswerMemory();
+  }
 }

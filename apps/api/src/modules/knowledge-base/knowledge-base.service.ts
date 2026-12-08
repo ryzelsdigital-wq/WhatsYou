@@ -282,6 +282,8 @@ export class KnowledgeBaseService {
     const periodKey = this.usageService.getPeriodKey();
     await this.prisma.raw.$transaction(async (tx) => {
       await tx.document.deleteMany({ where: { id: documentId, tenantId } });
+      // Knowledge changed: saved answers may be out of date
+      await tx.answerCache.deleteMany({ where: { tenantId } });
 
       const [docCount, chunkCount] = await Promise.all([
         tx.document.count({ where: { tenantId } }),
@@ -402,6 +404,7 @@ export class KnowledgeBaseService {
       ownerAlertPhone: row.ownerAlertPhone,
       dailySummaryEnabled: row.dailySummaryEnabled,
       dailySummaryTime: row.dailySummaryTime,
+      answerCacheEnabled: row.answerCacheEnabled,
       ...(await this.guardFields(row)),
     };
   }
@@ -695,11 +698,22 @@ export class KnowledgeBaseService {
       updateData.useOwnApiKey = input.useOwnApiKey ?? true;
     }
 
+    const before = await this.prisma.scoped.tenantAiSettings.findUnique({ where: { tenantId } });
     await this.prisma.scoped.tenantAiSettings.upsert({
       where: { tenantId },
       create: { tenantId, ...updateData },
       update: updateData,
     });
+
+    // Saved answers follow the assistant's wording and rules; forget them when those change
+    const changesAnswers = Object.keys(updateData).some(
+      (k) =>
+        !['businessHoursEnabled', 'businessHoursJson', 'awayMessage', 'ownerAlertPhone', 'ownerAlertEmail', 'dailySummaryEnabled', 'dailySummaryTime', 'autoReplyEnabled', 'answerCacheEnabled', 'timezone'].includes(k) &&
+        JSON.stringify((before as Record<string, unknown> | null)?.[k] ?? null) !== JSON.stringify(updateData[k] ?? null),
+    );
+    if (changesAnswers || updateData.answerCacheEnabled === false) {
+      await this.prisma.scoped.answerCache.deleteMany({ where: { tenantId } });
+    }
 
     // If the user just saved an OpenAI/Gemini key, auto-retry docs that failed before a key was added
     if (cleanedKey) {
@@ -734,5 +748,16 @@ export class KnowledgeBaseService {
     });
 
     return this.getAiSettings();
+  }
+
+  /** Number of saved answers and how often they were reused (no question or answer text). */
+  async answerMemoryStats(): Promise<{ saved: number; reused: number }> {
+    const agg = await this.prisma.scoped.answerCache.aggregate({ _count: { _all: true }, _sum: { hits: true } });
+    return { saved: agg._count._all, reused: agg._sum.hits ?? 0 };
+  }
+
+  async clearAnswerMemory(): Promise<{ cleared: number }> {
+    const res = await this.prisma.scoped.answerCache.deleteMany({ where: { tenantId: requireTenantId() } });
+    return { cleared: res.count };
   }
 }

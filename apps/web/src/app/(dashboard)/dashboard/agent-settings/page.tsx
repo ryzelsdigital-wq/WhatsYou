@@ -9,6 +9,7 @@ import {
 } from '@replymate/shared';
 import {
   BellRing,
+  BrainCircuit,
   Briefcase,
   ChevronDown,
   Clock,
@@ -55,6 +56,7 @@ interface AiSettingsState extends TopicSettings {
   awayMessage: string;
   ownerAlertPhone: string | null;
   dailySummaryEnabled: boolean;
+  answerCacheEnabled: boolean;
   dailySummaryTime: string;
 }
 
@@ -123,6 +125,61 @@ function emojiKey(v: string): EmojiKey {
 }
 
 /** Live WhatsApp-style preview of how the assistant introduces itself. */
+const TABS = [
+  { key: 'general', label: 'General' },
+  { key: 'business', label: 'Business' },
+  { key: 'topics', label: 'Topics' },
+  { key: 'hours', label: 'Hours' },
+  { key: 'alerts', label: 'Alerts' },
+  { key: 'ai', label: 'AI model' },
+  { key: 'advanced', label: 'Advanced' },
+] as const;
+type TabKey = (typeof TABS)[number]['key'];
+
+/** Saved answers reused for repeated questions. Shows counts only, never the questions. */
+function AnswerMemory({ enabled, onToggle }: { enabled: boolean; onToggle: (v: boolean) => void }) {
+  const [stats, setStats] = useState<{ saved: number; reused: number } | null>(null);
+  const [clearing, setClearing] = useState(false);
+  useEffect(() => {
+    apiFetch<{ saved: number; reused: number }>('/knowledge-base/answer-memory').then(setStats).catch(() => {});
+  }, []);
+  async function clear() {
+    setClearing(true);
+    try {
+      await apiFetch('/knowledge-base/answer-memory', { method: 'DELETE' });
+      setStats({ saved: 0, reused: 0 });
+    } finally {
+      setClearing(false);
+    }
+  }
+  return (
+    <ListGroup
+      title="Answer memory"
+      footer="When a customer asks something another customer already asked, the saved answer is sent without a new AI call. Only confident answers from your Knowledge are saved, never ones with a customer’s name or numbers. Memory resets when you change Knowledge or the assistant’s wording."
+    >
+      <ListRow
+        label="Reuse answers to repeated questions"
+        description="Faster replies, lower AI cost"
+        icon={<IconTile icon={BrainCircuit} tone="purple" />}
+      >
+        <Switch aria-label="Reuse answers to repeated questions" checked={enabled} onCheckedChange={onToggle} />
+      </ListRow>
+      <ListRow
+        label="Saved answers"
+        description={stats ? `Reused ${stats.reused} ${stats.reused === 1 ? 'time' : 'times'}` : undefined}
+      >
+        <div className="flex items-center gap-3">
+          <span className="text-[0.9375rem] font-semibold tabular-nums">{stats?.saved ?? '–'}</span>
+          <Button variant="ghost" size="sm" onClick={clear} disabled={clearing || !stats?.saved}>
+            {clearing ? <Loader2 className="animate-spin" /> : null}
+            Clear
+          </Button>
+        </div>
+      </ListRow>
+    </ListGroup>
+  );
+}
+
 function ChatPreview({ s }: { s: AiSettingsState }) {
   const tk = toneKey(s.tone);
   const sample = tk === 'custom' ? 'How can I help you today?' : TONES[tk].sample;
@@ -167,7 +224,16 @@ export default function AgentSettingsPage() {
   const [testingKey, setTestingKey] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [tab, setTab] = useState<TabKey>('general');
+  // Remember the open tab in the address so links and refreshes land on it
+  useEffect(() => {
+    const fromHash = window.location.hash.replace('#', '') as TabKey;
+    if (TABS.some((t) => t.key === fromHash)) setTab(fromHash);
+  }, []);
+  const selectTab = (key: TabKey) => {
+    setTab(key);
+    window.history.replaceState(null, '', `#${key}`);
+  };
   const [customTone, setCustomTone] = useState(false);
 
   useEffect(() => {
@@ -222,6 +288,7 @@ export default function AgentSettingsPage() {
           awayMessage: settings.awayMessage,
           ownerAlertPhone: settings.ownerAlertPhone?.trim() || null,
           dailySummaryEnabled: settings.dailySummaryEnabled,
+          answerCacheEnabled: settings.answerCacheEnabled,
           dailySummaryTime: settings.dailySummaryTime || '20:00',
           guardEnabled: settings.guardEnabled,
           guardStrictness: settings.guardStrictness,
@@ -310,8 +377,8 @@ export default function AgentSettingsPage() {
         description="Decide how your assistant sounds and what it should know. Changes apply to the next message it sends."
       />
 
-      <div className="grid gap-8 xl:grid-cols-[minmax(0,1fr)_20rem]">
-        <div className="space-y-7">
+      <div className={cn('grid gap-8', tab === 'general' && 'xl:grid-cols-[minmax(0,1fr)_20rem]')}>
+        <div className="min-w-0 space-y-7">
           {message && <Notice tone="success">{message}</Notice>}
           {error && <Notice tone="error">{error}</Notice>}
 
@@ -335,6 +402,30 @@ export default function AgentSettingsPage() {
             />
           </div>
 
+          <nav aria-label="Assistant sections" className="-mx-1 overflow-x-auto px-1 pb-1 [scrollbar-width:none]">
+            <div role="tablist" className="glass inline-flex min-w-max gap-0.5 rounded-full p-1">
+              {TABS.map((t) => (
+                <button
+                  key={t.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === t.key}
+                  onClick={() => selectTab(t.key)}
+                  className={cn(
+                    'rounded-full px-4 py-1.5 text-[0.875rem] font-medium transition-colors',
+                    tab === t.key
+                      ? 'bg-[hsl(var(--glass-bg))] text-foreground shadow-[0_1px_3px_hsl(var(--shadow-tint)/0.18)]'
+                      : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          </nav>
+
+          {tab === 'general' && (
+            <>
           <ListGroup title="Identity">
             <ListRow label="Name" description="What it calls itself in chats." icon={<IconTile icon={Smile} tone="indigo" />}>
               <Input
@@ -406,7 +497,11 @@ export default function AgentSettingsPage() {
               />
             </ListRow>
           </ListGroup>
+            </>
+          )}
 
+          {tab === 'business' && (
+            <>
           <ListGroup
             title="Your business"
             footer="The assistant also learns from everything you add in Knowledge."
@@ -429,9 +524,17 @@ export default function AgentSettingsPage() {
               />
             </ListRow>
           </ListGroup>
+            </>
+          )}
 
+          {tab === 'topics' && (
+            <>
           <TopicProtection value={settings} onChange={(k, v) => set(k, v as AiSettingsState[typeof k])} />
+            </>
+          )}
 
+          {tab === 'hours' && (
+            <>
           <ListGroup
             title="Opening hours"
             footer={settings.businessHoursEnabled ? 'Outside these hours, customers get the away message once, and the assistant keeps the chat for your team.' : undefined}
@@ -513,7 +616,11 @@ export default function AgentSettingsPage() {
               </>
             )}
           </ListGroup>
+            </>
+          )}
 
+          {tab === 'alerts' && (
+            <>
           <ListGroup title="Alerts for you">
             <ListRow
               label="Your WhatsApp number"
@@ -548,10 +655,14 @@ export default function AgentSettingsPage() {
               </div>
             </ListRow>
           </ListGroup>
+            </>
+          )}
 
+          {tab === 'ai' && (
+            <>
           <ListGroup
             title="AI model"
-            footer="Your key is encrypted and never shown again. OpenAI or Gemini also power Knowledge search and voice notes."
+            footer="Your key is encrypted and never shown again. OpenAI or Gemini also power Knowledge search."
           >
             <ListRow label="Provider" icon={<IconTile icon={Sparkles} tone="indigo" />}>
               <Segmented
@@ -618,31 +729,21 @@ export default function AgentSettingsPage() {
             {settings.provider === 'ANTHROPIC' && (
               <div className="px-4 py-3">
                 <Notice tone="warning">
-                  Claude writes replies only. Knowledge search and voice notes still need an OpenAI or Gemini key on the platform.
+                  Claude writes replies only. Knowledge search still needs an OpenAI or Gemini key on the platform.
                 </Notice>
               </div>
             )}
           </ListGroup>
+          <AnswerMemory
+            enabled={settings.answerCacheEnabled}
+            onToggle={(v) => set('answerCacheEnabled', v)}
+          />
+            </>
+          )}
 
-          {/* Advanced */}
-          <div>
-            <button
-              type="button"
-              aria-expanded={showAdvanced}
-              onClick={() => setShowAdvanced((v) => !v)}
-              className="flex w-full items-center justify-between rounded-2xl px-4 py-3 text-left transition-colors hover:bg-fill/8"
-            >
-              <span>
-                <span className="block text-[0.9375rem] font-medium">Advanced</span>
-                <span className="block text-[0.8125rem] text-muted-foreground">
-                  Fine-tune wording, model and how sure the assistant must be before replying.
-                </span>
-              </span>
-              <ChevronDown className={cn('h-5 w-5 text-muted-foreground transition-transform duration-200', showAdvanced && 'rotate-180')} />
-            </button>
-
-            {showAdvanced && (
-              <div className="mt-3 animate-sheet-in space-y-7">
+          {tab === 'advanced' && (
+            <>
+              <div className="space-y-7">
                 <ListGroup title="Wording">
                   <ListRow stacked label="When it doesn't know the answer">
                     <Textarea rows={2} aria-label="When it doesn't know the answer" value={settings.fallbackMessage} onChange={(e) => set('fallbackMessage', e.target.value)} />
@@ -714,12 +815,12 @@ export default function AgentSettingsPage() {
                   </ListRow>
                 </ListGroup>
               </div>
-            )}
-          </div>
+            </>
+          )}
         </div>
 
         {/* Live preview */}
-        <aside className="hidden xl:block">
+        <aside className={cn('hidden', tab === 'general' && 'xl:block')}>
           <div className="sticky top-9">
             <p className="mb-3 text-center text-[0.8125rem] font-medium text-muted-foreground">Preview</p>
             <ChatPreview s={settings} />

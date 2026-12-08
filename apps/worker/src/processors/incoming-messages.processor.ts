@@ -821,6 +821,7 @@ export async function processIncomingWhatsAppMessage(
         history,
         platformKeys,
         prisma,
+        customerName: lead.name,
       });
 
       if (ragOutput.guardFiltered) {

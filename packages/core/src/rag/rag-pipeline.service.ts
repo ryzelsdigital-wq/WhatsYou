@@ -12,6 +12,7 @@ import { extractJsonFromText } from '../llm/llm.types';
 import { estimateTokenCostMicros } from '../llm/pricing';
 import { renderPromptTemplate } from '../prompts/prompt-loader';
 import { loadGuardDefaults } from '../guard/guard-config';
+import { findCachedAnswer, isShareableAnswer, saveCachedAnswer } from './answer-cache';
 import {
   createCanary,
   detectLanguage,
@@ -35,6 +36,8 @@ export interface RunRagReplyParams {
   history?: Array<{ role: 'customer' | 'assistant'; content: string }>;
   platformKeys: PlatformLlmKeys;
   prisma?: PrismaClient;
+  /** Used to avoid saving personal answers to answer memory. */
+  customerName?: string | null;
 }
 
 export interface RagUsageRecord {
@@ -58,6 +61,8 @@ export interface RunRagReplyOutput extends TestBotResponseDto {
   usageRecords: RagUsageRecord[];
   /** Set when the reply check replaced the AI's answer (code or leaked instructions). */
   guardFiltered?: 'code' | 'leak';
+  /** The answer came from answer memory; the main AI was not called. */
+  fromCache?: boolean;
 }
 
 const GREETING_PATTERNS = [
@@ -199,6 +204,12 @@ export class RagPipelineService {
         }
       }
 
+      const questionLanguage = detectLanguage(params.query);
+      const useAnswerMemory =
+        params.source === 'WHATSAPP' && settings.answerCacheEnabled && !isConversationalGreetingOrSmallTalk(params.query);
+      let cacheVector: number[] | null = null;
+      let cacheEmbedModel = '';
+
       let chunks: HybridSearchResult[] = [];
       if (readyDocsCount > 0) {
         const { client: embedClient, model: embedModel } = createEmbeddingProvider(
@@ -226,6 +237,38 @@ export class RagPipelineService {
           costMicros: embedCost,
           usedOwnKey: settings.useOwnApiKey && settings.provider === embedClient.provider,
         });
+
+        // Answer memory: reuse a saved answer to a very similar question in the same language
+        if (useAnswerMemory) {
+          cacheVector = queryVector;
+          cacheEmbedModel = embedResult.model;
+          const cached = await findCachedAnswer(rawPrisma, {
+            tenantId: params.tenantId,
+            vector: queryVector,
+            language: questionLanguage,
+            embedModel: embedResult.model,
+          }).catch(() => null);
+          if (cached) {
+            return {
+              rewrittenQuery: searchQuery,
+              messages: cached.messages,
+              handoff: false,
+              handoffReason: '',
+              confidence: 1,
+              usedFallback: false,
+              topSimilarityScore: null,
+              sources: [],
+              tokensInput: totalInput,
+              tokensOutput: totalOutput,
+              estimatedCostMicros: usageRecords.reduce((sum, r) => sum + r.costMicros, 0),
+              modelUsed: 'answer-memory',
+              providerUsed: settings.provider,
+              usedOwnKey: settings.useOwnApiKey,
+              usageRecords,
+              fromCache: true,
+            };
+          }
+        }
 
         chunks = await searchTenantKnowledgeChunks(rawPrisma, {
           queryText: searchQuery,
@@ -466,6 +509,27 @@ export class RagPipelineService {
       const checked = filterAssistantReply({ messages: parsedReply.messages, canary, replacement: safeReply, businessName: tenant.businessName });
       if (checked.replaced) {
         parsedReply = { messages: checked.messages, handoff: false, handoff_reason: '', confidence: 1 };
+      }
+
+      // Save confident, knowledge-based, non-personal answers for the next customer who asks
+      if (
+        useAnswerMemory &&
+        cacheVector &&
+        chunks.length > 0 &&
+        !checked.replaced &&
+        !parsedReply.handoff &&
+        !usedFallback &&
+        parsedReply.confidence >= Math.max(settings.minConfidenceThreshold, 0.8) &&
+        isShareableAnswer(checked.messages, params.customerName)
+      ) {
+        await saveCachedAnswer(rawPrisma, {
+          tenantId: params.tenantId,
+          vector: cacheVector,
+          language: questionLanguage,
+          embedModel: cacheEmbedModel,
+          question: searchQuery,
+          messages: checked.messages,
+        }).catch(() => {});
       }
 
       const estimatedCostMicros = usageRecords.reduce((sum, r) => sum + r.costMicros, 0);

@@ -19,3 +19,4 @@ export * from './guard/topic-guard';
 export * from './guard/guard-config';
 export * from './flows/flow-engine';
 export * from './flows/webhook';
+export * from './rag/answer-cache';

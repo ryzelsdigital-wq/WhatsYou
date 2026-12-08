@@ -29,7 +29,7 @@ export function encodeEmbedding(vector: number[]): Uint8Array<ArrayBuffer> {
   return out;
 }
 
-function decodeEmbedding(bytes: Uint8Array): Float32Array {
+export function decodeEmbedding(bytes: Uint8Array): Float32Array {
   // Copy into an aligned buffer so Float32Array can view it safely
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
