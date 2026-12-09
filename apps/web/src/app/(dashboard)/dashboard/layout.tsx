@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import type { AuthUserDto } from '@replymate/shared';
 import {
   BookOpen,
+  Contact,
   ChartNoAxesColumn,
   House,
   MessageCircle,
@@ -20,6 +21,7 @@ import { cn } from '@/lib/utils';
 const NAV_ITEMS: NavItem[] = [
   { href: '/dashboard', label: 'Home', icon: House, exact: true },
   { href: '/dashboard/inbox', label: 'Inbox', icon: MessagesSquare },
+  { href: '/dashboard/contacts', label: 'Contacts', icon: Contact },
   { href: '/dashboard/leads', label: 'Leads', icon: Users },
   { href: '/dashboard/knowledge-base', label: 'Knowledge', icon: BookOpen },
   { href: '/dashboard/agent-settings', label: 'Assistant', icon: Sparkles },

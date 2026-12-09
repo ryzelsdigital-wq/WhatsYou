@@ -421,7 +421,6 @@ export class RagPipelineService {
           bot_disclosure_line: settings.botDisclosureLine,
           tone: settings.tone,
           emoji_policy: settings.emojiPolicy,
-          closing_instructions: settings.closingInstructions,
           discount_rules: settings.discountRules,
           business_hours: formatBusinessHours(
             settings.businessHoursEnabled,

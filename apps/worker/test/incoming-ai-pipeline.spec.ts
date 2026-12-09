@@ -51,6 +51,7 @@ function createBaseDeps(overrides?: {
       })),
     },
     tenantAiSettings: {
+      findUnique: vi.fn(async () => ({ ownerAlertPhone: '+923001112233' })),
       upsert: vi.fn(async () => ({
         tenantId: 'tenant-1',
         provider: 'OPENAI',
@@ -92,8 +93,10 @@ function createBaseDeps(overrides?: {
     flow: {
       findMany: vi.fn(async () => flows.filter((f) => f.enabled)),
       findUnique: vi.fn(async ({ where }: { where: { id: string } }) => flows.find((f) => f.id === where.id) ?? null),
+      findFirst: vi.fn(async ({ where }: { where: { id: string } }) => flows.find((f) => f.id === where.id && !f.deletedAt) ?? null),
       update: vi.fn(async () => ({})),
     },
+    flowNodeStat: { upsert: vi.fn(async () => ({})) },
     flowRun: {
       findFirst: vi.fn(async ({ where }: { where: { conversationId: string; status: { in: string[] } } }) =>
         [...flowRuns].reverse().find((r) => r.conversationId === where.conversationId && where.status.in.includes(r.status as string)) ?? null,
@@ -606,6 +609,71 @@ describe('Phase 4 Incoming AI Reply Pipeline', () => {
         }
         expect(ctx.ragService.generateGroundedReply).not.toHaveBeenCalled();
       }
+    });
+
+    it('multiple triggers with match modes, actions, and jumping into another flow', async () => {
+      const main = {
+        nodes: [
+          { id: 's', type: 'start', position: { x: 0, y: 0 }, data: {} },
+          {
+            id: 'act',
+            type: 'actions',
+            position: { x: 0, y: 0 },
+            data: { actions: [{ type: 'addTag', tag: 'Price Inquiry' }, { type: 'setStage', stage: 'INTERESTED' }, { type: 'notifyTeam', text: 'New price request' }] },
+          },
+          { id: 'go', type: 'startFlow', position: { x: 0, y: 0 }, data: { flowId: 'sub' } },
+        ],
+        edges: [
+          { id: '1', source: 's', target: 'act' },
+          { id: '2', source: 'act', target: 'go' },
+        ],
+      };
+      const sub = {
+        nodes: [
+          { id: 's', type: 'start', position: { x: 0, y: 0 }, data: {} },
+          { id: 'm', type: 'message', position: { x: 0, y: 0 }, data: { text: 'Here are our prices.' } },
+        ],
+        edges: [{ id: '1', source: 's', target: 'm' }],
+      };
+      const ctx = createBaseDeps({
+        flows: [
+          {
+            id: 'main',
+            enabled: true,
+            trigger: 'KEYWORD',
+            keywords: null,
+            graph: main,
+            triggers: [
+              { id: 't1', type: 'KEYWORD', keywords: 'price', match: 'starts' },
+              { id: 't2', type: 'KEYWORD', keywords: 'rate', match: 'contains' },
+            ],
+          },
+          // Sub-flows can be off for triggers and still be started by another flow
+          { id: 'sub', enabled: false, trigger: 'KEYWORD', keywords: null, graph: sub, triggers: [] },
+        ],
+      });
+      (ctx.prismaMock.message as { count: ReturnType<typeof vi.fn> }).count.mockResolvedValue(5);
+
+      const res = await processIncomingWhatsAppMessage(ctx.deps, msg('price kya hai?', 1));
+      expect(res.status).toBe('FLOW_REPLIED');
+      expect(texts(ctx)).toContain('Here are our prices.');
+      expect(ctx.prismaMock.lead.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'INTERESTED' }) }));
+      expect(ctx.notifications.length + (ctx.prismaMock.notification as { create: ReturnType<typeof vi.fn> }).create.mock.calls.length).toBeGreaterThan(0);
+      expect(ctx.outgoingJobs.some((j) => j.isOwnerSystemAlert === true && String(j.text).includes('New price request'))).toBe(true);
+      expect((ctx.prismaMock.flowNodeStat as { upsert: ReturnType<typeof vi.fn> }).upsert).toHaveBeenCalled();
+      expect(ctx.flowRuns.map((r) => r.flowId)).toEqual(['main', 'sub']);
+
+      const other = await processIncomingWhatsAppMessage(ctx.deps, msg('what price?', 2));
+      expect(other.status).toBe('AI_REPLIED');
+    });
+
+    it('flows in Trash never start', async () => {
+      const ctx = createBaseDeps({ flows: [flow({ deletedAt: new Date() })] });
+      ctx.prismaMock.flow.findMany = vi.fn(async ({ where }: { where: { deletedAt?: null } }) =>
+        [flow({ deletedAt: new Date() })].filter((f) => !(where.deletedAt === null && f.deletedAt)),
+      );
+      const res = await processIncomingWhatsAppMessage(ctx.deps, msg('hi', 1));
+      expect(res.status).toBe('AI_REPLIED');
     });
 
     it('disabled flows do nothing', async () => {

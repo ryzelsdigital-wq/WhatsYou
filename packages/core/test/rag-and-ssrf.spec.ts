@@ -35,7 +35,6 @@ describe('SSRF Guard & Prompt Template Loader', () => {
       bot_disclosure_line: 'I am an AI assistant.',
       tone: 'friendly',
       emoji_policy: 'sparingly',
-      closing_instructions: 'Ask for name and time.',
       discount_rules: 'no discounts',
       business_hours: '9am-6pm',
       contact_info: 'Gulberg III',
@@ -46,6 +45,7 @@ describe('SSRF Guard & Prompt Template Loader', () => {
     expect(rendered).toContain('Crescent Dental');
     expect(rendered).toContain('Scaling costs Rs 3,500.');
     expect(rendered).not.toContain('{{business_name}}');
+    expect(rendered).toContain('give one clear next step towards booking an appointment');
   });
 
   it('evaluates business hours in tenant timezone and estimates token cost', () => {

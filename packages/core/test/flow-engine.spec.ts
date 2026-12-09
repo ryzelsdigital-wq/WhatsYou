@@ -8,6 +8,8 @@ import {
   templateValues,
   validateFormAnswer,
   continueFlow,
+  matchesTrigger,
+  pickBranch,
   evaluateCondition,
   matchesKeyword,
   matchMenuOption,
@@ -171,9 +173,10 @@ describe('Keywords, conditions and validation', () => {
 
   it('starter flow is valid and keyword flows need keywords', () => {
     expect(flowGraphSchema.safeParse(starterFlowGraph()).success).toBe(true);
-    const base = { name: 'Main menu', enabled: true, graph: starterFlowGraph() };
-    expect(saveFlowSchema.safeParse({ ...base, trigger: 'KEYWORD', keywords: '' }).success).toBe(false);
-    expect(saveFlowSchema.safeParse({ ...base, trigger: 'NEW_CUSTOMER' }).success).toBe(true);
+    const base = { name: 'Main menu', graph: starterFlowGraph() };
+    expect(saveFlowSchema.safeParse({ ...base, triggers: [{ id: 't', type: 'KEYWORD', keywords: '' }] }).success).toBe(false);
+    expect(saveFlowSchema.safeParse({ ...base, triggers: [{ id: 't', type: 'NEW_CUSTOMER' }] }).success).toBe(true);
+    expect(saveFlowSchema.safeParse({ ...base, triggers: [] }).success).toBe(true);
   });
 
   it('rejects broken graphs', () => {
@@ -323,5 +326,90 @@ describe('Webhook calls', () => {
     expect(init.body).toBe('{"a":"b"}');
     const failing = vi.fn(async () => new Response('', { status: 500 }));
     expect((await callWebhook({ method: 'POST', url: 'https://93.184.216.34/hook', headers: {}, payload: {} }, failing as never)).ok).toBe(false);
+  });
+});
+
+describe('New steps: actions, randomizer, start another flow', () => {
+  const g = flowGraphSchema.parse({
+    nodes: [
+      { id: 's', type: 'start', position: { x: 0, y: 0 }, data: {} },
+      {
+        id: 'act',
+        type: 'actions',
+        position: { x: 0, y: 0 },
+        data: {
+          actions: [
+            { type: 'addTag', tag: 'Price Inquiry' },
+            { type: 'removeTag', tag: 'Cold' },
+            { type: 'setField', field: 'interest', value: 'Paint for {{city}}' },
+            { type: 'setField', field: 'variable', variable: 'source', value: 'menu' },
+            { type: 'setStage', stage: 'INTERESTED' },
+            { type: 'notifyTeam', text: '{{name}} asked for prices' },
+          ],
+        },
+      },
+      { id: 'r', type: 'randomizer', position: { x: 0, y: 0 }, data: { branches: [{ id: 'a', label: 'A', weight: 70 }, { id: 'b', label: 'B', weight: 30 }] } },
+      { id: 'ma', type: 'message', position: { x: 0, y: 0 }, data: { text: 'Version A' } },
+      { id: 'jump', type: 'startFlow', position: { x: 0, y: 0 }, data: { flowId: 'flow-2' } },
+      { id: 'note', type: 'comment', position: { x: 0, y: 0 }, data: { text: 'Remember to update prices', color: 'yellow' } },
+    ],
+    edges: [
+      { id: '1', source: 's', target: 'act' },
+      { id: '2', source: 'act', target: 'r' },
+      { id: '3', source: 'r', target: 'ma', sourceHandle: 'a' },
+      { id: '4', source: 'r', target: 'jump', sourceHandle: 'b' },
+    ],
+  });
+
+  it('runs every action and follows the randomizer branch', () => {
+    const c: FlowContext = { lead: { name: 'Ali', city: 'Lahore' }, tags: ['Cold'], vars: {}, random: () => 0.1 };
+    const r = startFlow(g, c);
+    expect(r.actions).toEqual([
+      { type: 'tag', tag: 'Price Inquiry' },
+      { type: 'untag', tag: 'Cold' },
+      { type: 'saveLead', field: 'interest', value: 'Paint for Lahore' },
+      { type: 'setStage', stage: 'INTERESTED' },
+      { type: 'notify', text: 'Ali asked for prices' },
+      { type: 'send', text: 'Version A', media: null },
+    ]);
+    expect(c.vars.source).toBe('menu');
+    expect(c.tags).toEqual(['Price Inquiry']);
+    expect(r.visits).toEqual(expect.arrayContaining([{ nodeId: 'r', handle: 'a' }, { nodeId: 'ma' }]));
+  });
+
+  it('the other branch starts another flow', () => {
+    const r = startFlow(g, { lead: {}, tags: [], vars: {}, random: () => 0.95 });
+    expect(r.jumpToFlow).toBe('flow-2');
+    expect(r.status).toBe('DONE');
+  });
+
+  it('randomizer weights are respected', () => {
+    let seed = 1;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    let a = 0;
+    for (let i = 0; i < 2000; i++) if (pickBranch([{ id: 'a', weight: 70 }, { id: 'b', weight: 30 }], rnd).id === 'a') a++;
+    expect(a / 2000).toBeGreaterThan(0.65);
+    expect(a / 2000).toBeLessThan(0.75);
+  });
+
+  it('records which menu option was chosen', () => {
+    const r = continueFlow(starterFlowGraph(), { status: 'AWAITING', currentNodeId: 'menu1' }, '2', { lead: {}, tags: [], vars: {} });
+    expect(r.visits?.[0]).toEqual({ nodeId: 'menu1', handle: 'o2' });
+  });
+});
+
+describe('Keyword trigger matching', () => {
+  const t = (keywords: string, match: 'exact' | 'contains' | 'starts') => ({ type: 'KEYWORD' as const, keywords, match });
+  it.each([
+    ['Menu', t('menu', 'exact'), true],
+    ['menu please', t('menu', 'exact'), false],
+    ['menu please', t('menu', 'contains'), true],
+    ['show me the price list', t('price list, rate', 'contains'), true],
+    ['menus', t('menu', 'contains'), false],
+    ['price kya hai', t('price', 'starts'), true],
+    ['what price', t('price', 'starts'), false],
+    ['', t('menu', 'contains'), false],
+  ] as const)('"%s" %j -> %s', (msg, trig, expected) => {
+    expect(matchesTrigger(msg, trig)).toBe(expected);
   });
 });

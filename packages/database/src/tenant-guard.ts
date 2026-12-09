@@ -28,6 +28,8 @@ export const STRICT_TENANT_MODELS = new Set<string>([
   'Flow',
   'FlowRun',
   'AnswerCache',
+  'FlowFolder',
+  'FlowNodeStat',
 ]);
 
 /**

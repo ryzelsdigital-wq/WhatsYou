@@ -11,7 +11,7 @@ import {
   estimateTokenCostMicros,
   evaluateBusinessHours,
   loadGuardDefaults,
-  matchesKeyword,
+  matchesTrigger,
   precheckMessage,
   ObjectStorageService,
   offTopicReply,
@@ -30,6 +30,7 @@ import {
   LeadExtractionJobPayload,
   OutgoingMessageJobPayload,
   QUEUE_NAMES,
+  resolveFlowTriggers,
 } from '@replymate/shared';
 import type { WorkerEnv } from '../config/env.schema';
 import { handleInboundForFlows, type FlowTimerJobPayload, type InboundFlowOutcome } from '../flows/flow-runner';
@@ -313,10 +314,10 @@ export async function processIncomingWhatsAppMessage(
     // unless a team member has replied in the last 30 minutes (they're actively talking).
     if (conversation.mode === 'HUMAN' && settings.autoReplyEnabled && payload.text.trim()) {
       const keywordFlows = await prisma.flow.findMany({
-        where: { tenantId, enabled: true, trigger: 'KEYWORD' },
-        select: { keywords: true },
+        where: { tenantId, enabled: true, deletedAt: null },
+        select: { trigger: true, keywords: true, triggers: true },
       });
-      if (keywordFlows.some((f) => matchesKeyword(payload.text, f.keywords))) {
+      if (keywordFlows.some((f) => resolveFlowTriggers(f).some((t) => matchesTrigger(payload.text, t)))) {
         const recentTeamReplies = await prisma.message.count({
           where: {
             tenantId,

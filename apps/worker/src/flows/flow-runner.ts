@@ -5,13 +5,15 @@ import {
   continueAfterWebhook,
   continueFlow,
   createRedactedLogger,
-  matchesKeyword,
+  matchesTrigger,
   startFlow,
   type FlowContext,
   type FlowStepResult,
+  type FlowVisit,
 } from '@replymate/core';
 import {
   flowGraphSchema,
+  resolveFlowTriggers,
   type FlowGraph,
   type FlowLeadField,
   type OutgoingMessageJobPayload,
@@ -61,7 +63,10 @@ export interface InboundFlowOutcome {
   aiText?: string;
 }
 
-type FlowRow = { id: string; graph: unknown; trigger: string; keywords: string | null; enabled: boolean };
+type FlowRow = { id: string; graph: unknown; trigger: string; keywords: string | null; enabled: boolean; triggers?: unknown };
+
+/** How many times one customer message may hop from flow to flow. */
+const MAX_FLOW_JUMPS = 3;
 
 function parseGraph(raw: unknown): FlowGraph | null {
   const parsed = flowGraphSchema.safeParse(raw);
@@ -178,6 +183,15 @@ export async function applyFlowResult(
       if (!tags.includes(action.tag)) {
         await prisma.lead.update({ where: { id: target.leadId }, data: { tags: [...tags, action.tag].slice(0, 30) } });
       }
+    } else if (action.type === 'untag') {
+      const lead = await prisma.lead.findUnique({ where: { id: target.leadId }, select: { tags: true } });
+      const tags = asTags(lead?.tags);
+      const next = tags.filter((t) => t.toLowerCase() !== action.tag.toLowerCase());
+      if (next.length !== tags.length) await prisma.lead.update({ where: { id: target.leadId }, data: { tags: next } });
+    } else if (action.type === 'setStage') {
+      await prisma.lead.update({ where: { id: target.leadId }, data: { status: action.stage, sheetSyncPending: true } });
+    } else if (action.type === 'notify') {
+      await notifyTeam(deps, target, action.text);
     } else if (action.type === 'handoff') {
       handoff = { text: action.text };
     }
@@ -194,6 +208,8 @@ export async function applyFlowResult(
         .catch(() => {});
     }
   }
+
+  await recordVisits(prisma, target.tenantId, run.flowId, result.visits);
 
   await prisma.flowRun.update({
     where: { id: run.id },
@@ -224,6 +240,69 @@ export async function applyFlowResult(
   return { handoff, sent };
 }
 
+/** Adds this turn's step and choice counts to the flow's stats (counts only). */
+async function recordVisits(prisma: PrismaClient, tenantId: string, flowId: string, visits: FlowVisit[] | undefined): Promise<void> {
+  if (!visits?.length) return;
+  const counts = new Map<string, { nodeId: string; handle: string; n: number }>();
+  for (const v of visits) {
+    const key = `${v.nodeId}|${v.handle ?? ''}`;
+    const entry = counts.get(key) ?? { nodeId: v.nodeId, handle: v.handle ?? '', n: 0 };
+    entry.n++;
+    counts.set(key, entry);
+  }
+  // Stats must never break a customer's flow
+  for (const { nodeId, handle, n } of counts.values()) {
+    try {
+      await prisma.flowNodeStat.upsert({
+        where: { flowId_nodeId_handle: { flowId, nodeId, handle } },
+        create: { tenantId, flowId, nodeId, handle, count: n },
+        update: { count: { increment: n } },
+      });
+    } catch {
+      // ignore
+    }
+  }
+}
+
+/** "Notify team" action: an Inbox notification plus a WhatsApp alert to the owner, if set. */
+async function notifyTeam(deps: FlowDeps, target: FlowTarget, text: string): Promise<void> {
+  const { prisma } = deps;
+  await prisma.notification
+    .create({
+      data: {
+        tenantId: target.tenantId,
+        type: 'HUMAN_HANDOFF',
+        title: 'Flow alert',
+        body: text.slice(0, 300),
+        metadata: { conversationId: target.conversationId, leadId: target.leadId },
+      },
+    })
+    .catch(() => {});
+  const settings = await prisma.tenantAiSettings
+    .findUnique({ where: { tenantId: target.tenantId }, select: { ownerAlertPhone: true } })
+    .catch(() => null);
+  const digits = settings?.ownerAlertPhone?.replace(/\D/g, '');
+  if (digits && digits.length >= 10) {
+    await deps.outgoingQueue.add('wa-outbound', {
+      tenantId: target.tenantId,
+      remoteJid: `${digits}@s.whatsapp.net`,
+      text: `🔔 ${text}`,
+      isOwnerSystemAlert: true,
+      correlationId: `flow_notify_${target.conversationId}_${Date.now()}`,
+    });
+  }
+}
+
+/** Loads a flow that another flow jumps to: any flow in this business that isn't in Trash. */
+async function loadJumpTarget(prisma: PrismaClient, tenantId: string, flowId: string): Promise<{ flow: FlowRow; graph: FlowGraph } | null> {
+  const flow = (await prisma.flow.findFirst({
+    where: { id: flowId, tenantId, deletedAt: null },
+    select: { id: true, graph: true, trigger: true, keywords: true, enabled: true, triggers: true },
+  })) as FlowRow | null;
+  const graph = flow ? parseGraph(flow.graph) : null;
+  return flow && graph ? { flow, graph } : null;
+}
+
 /**
  * Applies a step result, then runs any webhook steps it reached and continues the flow
  * down their "success" or "failed" exit.
@@ -235,6 +314,7 @@ async function settle(
   graph: FlowGraph,
   ctx: FlowContext,
   first: FlowStepResult,
+  depth = 0,
 ): Promise<{ handoff?: { text?: string }; sent: number; handToAi: boolean }> {
   let result = first;
   let sent = 0;
@@ -254,22 +334,38 @@ async function settle(
     );
     result = continueAfterWebhook(graph, node.id, outcome.ok, ctx);
   }
+
+  // "Start another flow": the customer continues in that flow
+  if (result.jumpToFlow && !handoff && depth < MAX_FLOW_JUMPS && result.jumpToFlow !== run.flowId) {
+    const next = await loadJumpTarget(deps.prisma, target.tenantId, result.jumpToFlow);
+    if (next) {
+      const nextRun = await createRun(deps, target, next.flow.id);
+      const nextCtx = { ...ctx, vars: {} };
+      const jumped = await settle(deps, target, nextRun, next.graph, nextCtx, startFlow(next.graph, nextCtx), depth + 1);
+      return { handoff: jumped.handoff ?? handoff, sent: sent + jumped.sent, handToAi: jumped.handToAi };
+    }
+  }
   return { handoff, sent, handToAi: !!result.handToAi };
 }
 
-async function begin(deps: FlowDeps, target: FlowTarget, flow: FlowRow, graph: FlowGraph): Promise<InboundFlowOutcome> {
-  const { prisma } = deps;
-  const run = await prisma.flowRun.create({
+async function createRun(deps: FlowDeps, target: FlowTarget, flowId: string): Promise<{ id: string; flowId: string }> {
+  const run = await deps.prisma.flowRun.create({
     data: {
       tenantId: target.tenantId,
-      flowId: flow.id,
+      flowId,
       conversationId: target.conversationId,
       remoteJid: target.remoteJid,
       status: 'AWAITING',
       vars: '{}',
     },
   });
-  await prisma.flow.update({ where: { id: flow.id }, data: { runsCount: { increment: 1 } } }).catch(() => {});
+  await deps.prisma.flow.update({ where: { id: flowId }, data: { runsCount: { increment: 1 } } }).catch(() => {});
+  return run;
+}
+
+async function begin(deps: FlowDeps, target: FlowTarget, flow: FlowRow, graph: FlowGraph): Promise<InboundFlowOutcome> {
+  const { prisma } = deps;
+  const run = await createRun(deps, target, flow.id);
   const ctx = await loadContext(prisma, target.leadId, null);
   const applied = await settle(deps, target, run, graph, ctx, startFlow(graph, ctx));
   // A flow that sends nothing and goes straight to the AI leaves the message to the AI
@@ -289,8 +385,8 @@ export async function handleInboundForFlows(
 ): Promise<InboundFlowOutcome> {
   const { prisma } = deps;
   const flows = (await prisma.flow.findMany({
-    where: { tenantId: target.tenantId, enabled: true },
-    select: { id: true, graph: true, trigger: true, keywords: true, enabled: true },
+    where: { tenantId: target.tenantId, enabled: true, deletedAt: null },
+    select: { id: true, graph: true, trigger: true, keywords: true, enabled: true, triggers: true },
     orderBy: { updatedAt: 'desc' },
   })) as FlowRow[];
 
@@ -309,7 +405,7 @@ export async function handleInboundForFlows(
   };
 
   // 1. A keyword always starts its flow, even mid-way through another one
-  const keywordFlow = flows.find((f) => f.trigger === 'KEYWORD' && matchesKeyword(text, f.keywords));
+  const keywordFlow = flows.find((f) => resolveFlowTriggers(f).some((t) => matchesTrigger(text, t)));
   if (keywordFlow) {
     const graph = parseGraph(keywordFlow.graph);
     if (graph) {
@@ -320,7 +416,8 @@ export async function handleInboundForFlows(
 
   // 2. Continue an open run
   if (active) {
-    const flow = flows.find((f) => f.id === active.flowId);
+    // The run may be in a flow reached by "start another flow", which can be off for triggers
+    const flow = flows.find((f) => f.id === active.flowId) ?? (await loadJumpTarget(prisma, target.tenantId, active.flowId))?.flow;
     const graph = flow ? parseGraph(flow.graph) : null;
     const expired = active.status === 'AWAITING' && Date.now() - active.updatedAt.getTime() > AWAITING_EXPIRY_MS;
 
@@ -353,7 +450,7 @@ export async function handleInboundForFlows(
 
   // 3. New customers get the welcome flow
   if (isNewCustomer) {
-    const welcome = flows.find((f) => f.trigger === 'NEW_CUSTOMER');
+    const welcome = flows.find((f) => resolveFlowTriggers(f).some((t) => t.type === 'NEW_CUSTOMER'));
     const graph = welcome ? parseGraph(welcome.graph) : null;
     if (welcome && graph) return begin(deps, target, welcome, graph);
   }
@@ -373,10 +470,10 @@ export async function resumeWaitingRun(
   if (run.resumeAt.toISOString() !== job.resumeAt) return { resumed: false };
 
   const [flow, conversation] = await Promise.all([
-    prisma.flow.findUnique({ where: { id: run.flowId }, select: { graph: true, enabled: true } }),
+    prisma.flow.findUnique({ where: { id: run.flowId }, select: { graph: true, deletedAt: true } }),
     prisma.conversation.findUnique({ where: { id: run.conversationId }, select: { mode: true, leadId: true } }),
   ]);
-  const graph = flow?.enabled ? parseGraph(flow.graph) : null;
+  const graph = flow && !flow.deletedAt ? parseGraph(flow.graph) : null;
   if (!graph || !conversation || conversation.mode === 'HUMAN') {
     await prisma.flowRun.update({ where: { id: run.id }, data: { status: 'CANCELLED', resumeAt: null } });
     return { resumed: false };

@@ -45,6 +45,11 @@ const SCORE_BADGE: Record<
 export default function InboxPage() {
   const [conversations, setConversations] = useState<ConversationSummaryDto[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // Opened from Contacts with ?c=<conversationId>
+  useEffect(() => {
+    const c = new URLSearchParams(window.location.search).get('c');
+    if (c) setSelectedId(c);
+  }, []);
   const [detail, setDetail] = useState<ConversationDetailDto | null>(null);
   const [modeFilter, setModeFilter] = useState<'ALL' | 'HUMAN' | 'AI'>('ALL');
   const [search, setSearch] = useState('');

@@ -1,4 +1,4 @@
-import type { FlowEdge, FlowGraph, FlowLeadField, FlowMedia, FlowNode, FormField } from '@replymate/shared';
+import type { FlowEdge, FlowGraph, FlowLeadField, FlowMedia, FlowNode, FlowTriggerDef, FormField } from '@replymate/shared';
 import { detectLanguage, type GuardLanguage } from '../guard/topic-guard';
 
 /**
@@ -16,13 +16,24 @@ export interface FlowContext {
   lastAnswer?: string;
   /** Customer's WhatsApp number, available to webhooks as {{phone}}. */
   phone?: string;
+  /** Random source for randomizer steps (tests pass a fixed one). Not stored. */
+  random?: () => number;
 }
 
 export type FlowAction =
   | { type: 'send'; text: string; media?: FlowMedia | null }
   | { type: 'saveLead'; field: FlowLeadField; value: string }
   | { type: 'tag'; tag: string }
+  | { type: 'untag'; tag: string }
+  | { type: 'setStage'; stage: 'NEW' | 'INTERESTED' | 'FOLLOW_UP' | 'CONVERTED' | 'LOST' }
+  | { type: 'notify'; text: string }
   | { type: 'handoff'; text?: string };
+
+/** A step that ran, or the menu option / branch that was taken from it (for stats). */
+export interface FlowVisit {
+  nodeId: string;
+  handle?: string;
+}
 
 export interface FlowStepResult {
   actions: FlowAction[];
@@ -38,6 +49,10 @@ export interface FlowStepResult {
   handToAi?: boolean;
   /** A webhook step must be called; then call continueAfterWebhook with the outcome. */
   pendingWebhook?: { nodeId: string };
+  /** The flow ended on a "start another flow" step. */
+  jumpToFlow?: string;
+  /** Steps run and choices taken during this turn (counts only, for stats). */
+  visits?: FlowVisit[];
 }
 
 const MAX_STEPS_PER_TURN = 40;
@@ -322,6 +337,56 @@ export function buildWebhookRequest(
   return { method: data.method, url, headers, payload };
 }
 
+// ---------------------------------------------------------------------------
+// Actions and randomizer steps
+// ---------------------------------------------------------------------------
+
+function runStepActions(node: Extract<FlowNode, { type: 'actions' }>, ctx: FlowContext, actions: FlowAction[]): void {
+  for (const a of node.data.actions) {
+    switch (a.type) {
+      case 'addTag':
+        if (!ctx.tags.some((t) => t.toLowerCase() === a.tag.toLowerCase())) {
+          ctx.tags.push(a.tag);
+          actions.push({ type: 'tag', tag: a.tag });
+        }
+        break;
+      case 'removeTag':
+        if (ctx.tags.some((t) => t.toLowerCase() === a.tag.toLowerCase())) {
+          ctx.tags = ctx.tags.filter((t) => t.toLowerCase() !== a.tag.toLowerCase());
+          actions.push({ type: 'untag', tag: a.tag });
+        }
+        break;
+      case 'setField': {
+        const value = renderTemplate(a.value, templateValues(ctx)).slice(0, MAX_ANSWER_CHARS);
+        if (a.field === 'variable') {
+          if (a.variable) ctx.vars = { ...ctx.vars, [a.variable]: value };
+        } else {
+          ctx.lead = { ...ctx.lead, [a.field]: value };
+          actions.push({ type: 'saveLead', field: a.field, value });
+        }
+        break;
+      }
+      case 'setStage':
+        actions.push({ type: 'setStage', stage: a.stage });
+        break;
+      case 'notifyTeam':
+        actions.push({ type: 'notify', text: renderTemplate(a.text, templateValues(ctx)).slice(0, 500) });
+        break;
+    }
+  }
+}
+
+/** Picks a branch with probability proportional to its weight. */
+export function pickBranch<T extends { weight: number }>(branches: T[], random: () => number): T {
+  const total = branches.reduce((sum, b) => sum + Math.max(0, b.weight), 0) || 1;
+  let roll = random() * total;
+  for (const b of branches) {
+    roll -= Math.max(0, b.weight);
+    if (roll < 0) return b;
+  }
+  return branches[branches.length - 1]!;
+}
+
 /** Runs steps from `nodeId` until the flow needs the customer, a timer, or ends. */
 function walk(
   graph: FlowGraph,
@@ -329,10 +394,13 @@ function walk(
   ctx: FlowContext,
   now: Date,
   actions: FlowAction[],
+  visits: FlowVisit[] = [],
 ): FlowStepResult {
+  const done = (r: Omit<FlowStepResult, 'visits'>): FlowStepResult => ({ ...r, visits });
   let current = findNode(graph, nodeId);
   for (let i = 0; current && i < MAX_STEPS_PER_TURN; i++) {
     const node: FlowNode = current;
+    if (node.type !== 'comment') visits.push({ nodeId: node.id });
     switch (node.type) {
       case 'start':
         current = findNode(graph, nextEdge(graph, node.id)?.target);
@@ -345,12 +413,30 @@ function walk(
         break;
       case 'menu':
         actions.push({ type: 'send', text: formatMenu(node) });
-        return { actions, status: 'AWAITING', currentNodeId: node.id, vars: ctx.vars };
+        return done({ actions, status: 'AWAITING', currentNodeId: node.id, vars: ctx.vars });
       case 'question':
         actions.push({ type: 'send', text: node.data.text.trim() });
-        return { actions, status: 'AWAITING', currentNodeId: node.id, vars: ctx.vars };
-      case 'condition':
-        current = findNode(graph, nextEdge(graph, node.id, evaluateCondition(node, ctx) ? 'yes' : 'no')?.target);
+        return done({ actions, status: 'AWAITING', currentNodeId: node.id, vars: ctx.vars });
+      case 'condition': {
+        const branch = evaluateCondition(node, ctx) ? 'yes' : 'no';
+        visits.push({ nodeId: node.id, handle: branch });
+        current = findNode(graph, nextEdge(graph, node.id, branch)?.target);
+        break;
+      }
+      case 'actions':
+        runStepActions(node, ctx, actions);
+        current = findNode(graph, nextEdge(graph, node.id)?.target);
+        break;
+      case 'randomizer': {
+        const branch = pickBranch(node.data.branches, ctx.random ?? Math.random);
+        visits.push({ nodeId: node.id, handle: branch.id });
+        current = findNode(graph, nextEdge(graph, node.id, branch.id)?.target);
+        break;
+      }
+      case 'startFlow':
+        return done({ actions, status: 'DONE', currentNodeId: null, vars: ctx.vars, jumpToFlow: node.data.flowId || undefined });
+      case 'comment':
+        current = undefined;
         break;
       case 'tag': {
         const tag = node.data.tag.trim();
@@ -362,27 +448,27 @@ function walk(
         break;
       }
       case 'wait':
-        return {
+        return done({
           actions,
           status: 'WAITING',
           currentNodeId: node.id,
           vars: ctx.vars,
           resumeAt: new Date(now.getTime() + waitMs(node)),
           cancelOnReply: node.data.cancelOnReply,
-        };
+        });
       case 'form':
-        return startForm(node, ctx, actions);
+        return done(startForm(node, ctx, actions));
       case 'webhook':
-        return { actions, status: 'AWAITING', currentNodeId: node.id, vars: ctx.vars, pendingWebhook: { nodeId: node.id } };
+        return done({ actions, status: 'AWAITING', currentNodeId: node.id, vars: ctx.vars, pendingWebhook: { nodeId: node.id } });
       case 'handoff':
         actions.push({ type: 'handoff', text: node.data.text?.trim() || undefined });
-        return { actions, status: 'HANDOFF', currentNodeId: null, vars: ctx.vars };
+        return done({ actions, status: 'HANDOFF', currentNodeId: null, vars: ctx.vars });
       case 'ai':
-        return { actions, status: 'DONE', currentNodeId: null, vars: ctx.vars, handToAi: true };
+        return done({ actions, status: 'DONE', currentNodeId: null, vars: ctx.vars, handToAi: true });
     }
   }
   // Reached the end of a branch (or a loop guard): the AI handles anything else
-  return { actions, status: 'DONE', currentNodeId: null, vars: ctx.vars, handToAi: true };
+  return done({ actions, status: 'DONE', currentNodeId: null, vars: ctx.vars, handToAi: true });
 }
 
 export function startFlow(graph: FlowGraph, ctx: FlowContext, now = new Date()): FlowStepResult {
@@ -422,7 +508,7 @@ export function continueFlow(
     }
     const option = node.data.options[idx]!;
     ctx.lastAnswer = option.label;
-    return walk(graph, nextEdge(graph, node.id, option.id)?.target, ctx, now, []);
+    return walk(graph, nextEdge(graph, node.id, option.id)?.target, ctx, now, [], [{ nodeId: node.id, handle: option.id }]);
   }
 
   if (node.type === 'form') {
@@ -509,5 +595,28 @@ export function continueAfterWebhook(
   now = new Date(),
 ): FlowStepResult {
   const edge = nextEdge(graph, nodeId, ok ? 'success' : 'failed') ?? (ok ? nextEdge(graph, nodeId) : undefined);
-  return walk(graph, edge?.target, ctx, now, []);
+  return walk(graph, edge?.target, ctx, now, [], [{ nodeId, handle: ok ? 'success' : 'failed' }]);
+}
+
+/**
+ * True when a message fires a keyword trigger.
+ * exact: the whole message is one of the keywords; contains: a keyword appears as whole words;
+ * starts: the message begins with a keyword.
+ */
+export function matchesTrigger(message: string, trigger: Pick<FlowTriggerDef, 'type' | 'keywords' | 'match'>): boolean {
+  if (trigger.type !== 'KEYWORD') return false;
+  const text = normalize(message);
+  if (!text) return false;
+  const keywords = trigger.keywords
+    .split(',')
+    .map((k) => normalize(k))
+    .filter(Boolean);
+  switch (trigger.match) {
+    case 'exact':
+      return keywords.some((k) => text === k);
+    case 'starts':
+      return keywords.some((k) => text === k || text.startsWith(`${k} `));
+    default:
+      return text.length <= 300 && keywords.some((k) => ` ${text} `.includes(` ${k} `));
+  }
 }

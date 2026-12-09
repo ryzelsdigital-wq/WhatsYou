@@ -15,11 +15,18 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
+import { z } from 'zod';
 import {
+  createFlowSchema,
+  flowFolderSchema,
+  moveFlowSchema,
   saveFlowSchema,
+  simulateFlowSchema,
   testWebhookSchema,
   toggleFlowSchema,
+  type CreateFlowInput,
   type SaveFlowInput,
+  type SimulateFlowInput,
   type TestWebhookInput,
 } from '@replymate/shared';
 import { Roles } from '../../common/decorators/roles.decorator';
@@ -32,14 +39,63 @@ export class FlowsController {
 
   @Roles('CLIENT_OWNER', 'CLIENT_AGENT')
   @Get()
-  list() {
-    return this.flows.list();
+  list(
+    @Query('search') search?: string,
+    @Query('folderId') folderId?: string,
+    @Query('trash') trash?: string,
+    @Query('state') state?: string,
+    @Query('trigger') trigger?: string,
+  ) {
+    return this.flows.list({
+      search: search?.trim().slice(0, 100) || undefined,
+      folderId: folderId || undefined,
+      trash: trash === 'true',
+      state: state === 'live' || state === 'off' ? state : undefined,
+      trigger: trigger === 'NEW_CUSTOMER' || trigger === 'KEYWORD' || trigger === 'NONE' ? trigger : undefined,
+    });
   }
 
   @Roles('CLIENT_OWNER')
   @Post()
-  create(@Body(new ZodValidationPipe(saveFlowSchema)) body: SaveFlowInput) {
+  create(@Body(new ZodValidationPipe(createFlowSchema)) body: CreateFlowInput) {
     return this.flows.create(body);
+  }
+
+  // Folders (before ':id' routes)
+  @Roles('CLIENT_OWNER', 'CLIENT_AGENT')
+  @Get('folders')
+  listFolders() {
+    return this.flows.listFolders();
+  }
+
+  @Roles('CLIENT_OWNER')
+  @Post('folders')
+  createFolder(@Body(new ZodValidationPipe(flowFolderSchema)) body: { name: string }) {
+    return this.flows.createFolder(body.name);
+  }
+
+  @Roles('CLIENT_OWNER')
+  @Patch('folders/:folderId')
+  renameFolder(@Param('folderId') folderId: string, @Body(new ZodValidationPipe(flowFolderSchema)) body: { name: string }) {
+    return this.flows.renameFolder(folderId, body.name);
+  }
+
+  @Roles('CLIENT_OWNER')
+  @Delete('folders/:folderId')
+  deleteFolder(@Param('folderId') folderId: string) {
+    return this.flows.deleteFolder(folderId);
+  }
+
+  @Roles('CLIENT_OWNER')
+  @Delete('trash')
+  emptyTrash() {
+    return this.flows.emptyTrash();
+  }
+
+  @Roles('CLIENT_OWNER', 'CLIENT_AGENT')
+  @Post('simulate')
+  simulate(@Body(new ZodValidationPipe(simulateFlowSchema)) body: SimulateFlowInput) {
+    return this.flows.simulate(body);
   }
 
   @Roles('CLIENT_OWNER')
@@ -70,10 +126,29 @@ export class FlowsController {
     return this.flows.get(id);
   }
 
+  @Roles('CLIENT_OWNER', 'CLIENT_AGENT')
+  @Get(':id/metrics')
+  metrics(@Param('id') id: string) {
+    return this.flows.metrics(id);
+  }
+
+  /** Saves a draft; customers keep the published version until Publish. */
   @Roles('CLIENT_OWNER')
   @Put(':id')
-  update(@Param('id') id: string, @Body(new ZodValidationPipe(saveFlowSchema)) body: SaveFlowInput) {
-    return this.flows.update(id, body);
+  save(@Param('id') id: string, @Body(new ZodValidationPipe(saveFlowSchema)) body: SaveFlowInput) {
+    return this.flows.saveDraft(id, body);
+  }
+
+  @Roles('CLIENT_OWNER')
+  @Post(':id/publish')
+  publish(@Param('id') id: string) {
+    return this.flows.publish(id);
+  }
+
+  @Roles('CLIENT_OWNER')
+  @Post(':id/discard')
+  discard(@Param('id') id: string) {
+    return this.flows.discardDraft(id);
   }
 
   @Roles('CLIENT_OWNER')
@@ -83,8 +158,39 @@ export class FlowsController {
   }
 
   @Roles('CLIENT_OWNER')
+  @Patch(':id/name')
+  rename(@Param('id') id: string, @Body(new ZodValidationPipe(z.object({ name: z.string().trim().min(1).max(120) }))) body: { name: string }) {
+    return this.flows.rename(id, body.name);
+  }
+
+  @Roles('CLIENT_OWNER')
+  @Patch(':id/folder')
+  move(@Param('id') id: string, @Body(new ZodValidationPipe(moveFlowSchema)) body: { folderId: string | null }) {
+    return this.flows.move(id, body.folderId);
+  }
+
+  @Roles('CLIENT_OWNER')
+  @Post(':id/duplicate')
+  duplicate(@Param('id') id: string) {
+    return this.flows.duplicate(id);
+  }
+
+  @Roles('CLIENT_OWNER')
+  @Post(':id/restore')
+  restore(@Param('id') id: string) {
+    return this.flows.restore(id);
+  }
+
+  /** Moves to Trash. */
+  @Roles('CLIENT_OWNER')
   @Delete(':id')
-  remove(@Param('id') id: string) {
-    return this.flows.remove(id);
+  trash(@Param('id') id: string) {
+    return this.flows.trash(id);
+  }
+
+  @Roles('CLIENT_OWNER')
+  @Delete(':id/forever')
+  purge(@Param('id') id: string) {
+    return this.flows.purge(id);
   }
 }

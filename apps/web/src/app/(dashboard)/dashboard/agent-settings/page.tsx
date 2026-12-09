@@ -274,7 +274,6 @@ export default function AgentSettingsPage() {
           botDisclosureLine: settings.botDisclosureLine,
           tone: settings.tone,
           emojiPolicy: settings.emojiPolicy,
-          closingInstructions: settings.closingInstructions,
           discountRules: settings.discountRules,
           contactInfo: settings.contactInfo?.trim() || null,
           customInstructions: settings.customInstructions?.trim() || null,
@@ -750,9 +749,6 @@ export default function AgentSettingsPage() {
                   </ListRow>
                   <ListRow stacked label="When asked if it's a bot">
                     <Textarea rows={2} aria-label="When asked if it's a bot" value={settings.botDisclosureLine} onChange={(e) => set('botDisclosureLine', e.target.value)} />
-                  </ListRow>
-                  <ListRow stacked label="How to close a sale">
-                    <Textarea rows={2} aria-label="How to close a sale" value={settings.closingInstructions} onChange={(e) => set('closingInstructions', e.target.value)} />
                   </ListRow>
                   <ListRow stacked label="Discounts">
                     <Input aria-label="Discounts" value={settings.discountRules} onChange={(e) => set('discountRules', e.target.value)} />

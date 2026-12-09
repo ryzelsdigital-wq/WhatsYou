@@ -40,6 +40,24 @@ export type FormField = z.infer<typeof formFieldSchema>;
 
 const httpPair = z.object({ key: z.string().trim().min(1).max(100), value: z.string().max(1000) });
 
+export const FLOW_STAGES = ['NEW', 'INTERESTED', 'FOLLOW_UP', 'CONVERTED', 'LOST'] as const;
+
+/** One thing an Actions step does. */
+export const flowActionSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('addTag'), tag: z.string().trim().min(1).max(40) }),
+  z.object({ type: z.literal('removeTag'), tag: z.string().trim().min(1).max(40) }),
+  z.object({
+    type: z.literal('setField'),
+    field: z.enum([...FLOW_LEAD_FIELDS, 'variable']),
+    variable: variableName.optional(),
+    /** Text to save; {{name}} style values are filled in. */
+    value: z.string().max(500),
+  }),
+  z.object({ type: z.literal('setStage'), stage: z.enum(FLOW_STAGES) }),
+  z.object({ type: z.literal('notifyTeam'), text: z.string().trim().min(1).max(500) }),
+]);
+export type FlowStepAction = z.infer<typeof flowActionSchema>;
+
 export const flowNodeSchema = z.discriminatedUnion('type', [
   z.object({ id, type: z.literal('start'), position, data: z.object({}).passthrough() }),
   z.object({
@@ -115,6 +133,30 @@ export const flowNodeSchema = z.discriminatedUnion('type', [
       includeAll: z.boolean().default(true),
     }),
   }),
+  z.object({
+    id,
+    type: z.literal('actions'),
+    position,
+    data: z.object({ actions: z.array(flowActionSchema).min(1).max(10) }),
+  }),
+  z.object({
+    id,
+    type: z.literal('randomizer'),
+    position,
+    data: z.object({
+      branches: z
+        .array(z.object({ id, label: z.string().trim().min(1).max(40), weight: z.number().int().min(1).max(100) }))
+        .min(2)
+        .max(6),
+    }),
+  }),
+  z.object({ id, type: z.literal('startFlow'), position, data: z.object({ flowId: z.string().max(64).default('') }) }),
+  z.object({
+    id,
+    type: z.literal('comment'),
+    position,
+    data: z.object({ text: z.string().max(2000).default(''), color: z.enum(['yellow', 'blue', 'green', 'pink']).default('yellow') }),
+  }),
   z.object({ id, type: z.literal('handoff'), position, data: z.object({ text: text.optional() }) }),
   z.object({ id, type: z.literal('ai'), position, data: z.object({}).passthrough() }),
 ]);
@@ -170,20 +212,60 @@ export type FlowGraph = z.infer<typeof flowGraphSchema>;
 
 export const FLOW_TRIGGERS = ['NEW_CUSTOMER', 'KEYWORD'] as const;
 export type FlowTrigger = (typeof FLOW_TRIGGERS)[number];
+export const KEYWORD_MATCHES = ['exact', 'contains', 'starts'] as const;
+export type KeywordMatch = (typeof KEYWORD_MATCHES)[number];
+
+export const flowTriggerSchema = z.object({
+  id,
+  type: z.enum(FLOW_TRIGGERS),
+  /** Comma-separated words or phrases (keyword triggers). */
+  keywords: z.string().trim().max(500).default(''),
+  /** exact: the whole message; contains: anywhere as a word; starts: message begins with it. */
+  match: z.enum(KEYWORD_MATCHES).default('exact'),
+});
+export type FlowTriggerDef = z.infer<typeof flowTriggerSchema>;
+
+/** Reads a flow's triggers, including flows saved before multiple triggers existed. */
+export function resolveFlowTriggers(flow: { triggers?: unknown; trigger?: string | null; keywords?: string | null }): FlowTriggerDef[] {
+  const parsed = z.array(flowTriggerSchema).safeParse(flow.triggers);
+  if (parsed.success) return parsed.data;
+  if (flow.trigger === 'NEW_CUSTOMER') return [{ id: 't1', type: 'NEW_CUSTOMER', keywords: '', match: 'exact' }];
+  if (flow.keywords?.trim()) return [{ id: 't1', type: 'KEYWORD', keywords: flow.keywords, match: 'contains' }];
+  return [];
+}
 
 export const saveFlowSchema = z
   .object({
     name: z.string().trim().min(1).max(120),
-    enabled: z.boolean().default(false),
-    trigger: z.enum(FLOW_TRIGGERS),
-    keywords: z.string().trim().max(500).nullable().optional(),
+    triggers: z.array(flowTriggerSchema).max(20).default([]),
     graph: flowGraphSchema,
+    folderId: z.string().max(64).nullable().optional(),
   })
-  .refine((f) => f.trigger !== 'KEYWORD' || !!f.keywords?.trim(), {
-    message: 'Add at least one keyword, like "menu".',
-    path: ['keywords'],
+  .superRefine((f, ctx) => {
+    f.triggers.forEach((t, i) => {
+      if (t.type === 'KEYWORD' && !t.keywords.trim()) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Add at least one keyword, like "menu".', path: ['triggers', i, 'keywords'] });
+      }
+    });
   });
 export type SaveFlowInput = z.infer<typeof saveFlowSchema>;
+
+export const createFlowSchema = z.object({
+  name: z.string().trim().min(1).max(120).default('New flow'),
+  folderId: z.string().max(64).nullable().optional(),
+  /** Start from the sample menu instead of an empty flow. */
+  starter: z.boolean().default(true),
+});
+export type CreateFlowInput = z.infer<typeof createFlowSchema>;
+
+export const flowFolderSchema = z.object({ name: z.string().trim().min(1).max(80) });
+export const moveFlowSchema = z.object({ folderId: z.string().max(64).nullable() });
+
+export interface FlowFolderDto {
+  id: string;
+  name: string;
+  flowsCount: number;
+}
 
 export const toggleFlowSchema = z.object({ enabled: z.boolean() });
 
@@ -206,16 +288,65 @@ export interface TestWebhookResultDto {
 export interface FlowSummaryDto {
   id: string;
   name: string;
+  /** Live: customers can get this flow. */
   enabled: boolean;
-  trigger: FlowTrigger;
-  keywords: string | null;
+  triggers: FlowTriggerDef[];
+  folderId: string | null;
   runsCount: number;
+  /** Share of menu sends where the customer picked an option, 0..1; null without menus. */
+  clickRate: number | null;
   stepsCount: number;
+  hasDraft: boolean;
+  publishedAt: string | null;
+  deletedAt: string | null;
   updatedAt: string;
 }
 
 export interface FlowDto extends FlowSummaryDto {
+  /** What the builder shows: the draft when there is one, otherwise the published version. */
   graph: FlowGraph;
+}
+
+export interface FlowNodeStatsDto {
+  count: number;
+  handles: Record<string, number>;
+}
+
+export interface FlowMetricsDto {
+  runs: number;
+  uniqueContacts: number;
+  finished: number;
+  handedToTeam: number;
+  inProgress: number;
+  nodes: Record<string, FlowNodeStatsDto>;
+}
+
+export const simulateFlowSchema = z.object({
+  graph: flowGraphSchema,
+  /** Omit to start from the beginning. */
+  state: z
+    .object({
+      status: z.enum(['AWAITING', 'WAITING', 'DONE', 'HANDOFF']),
+      currentNodeId: z.string().max(64).nullable(),
+      vars: z.record(z.string().max(1000)).default({}),
+      lead: z.record(z.string().max(1000).nullable()).default({}),
+      tags: z.array(z.string().max(40)).max(50).default([]),
+    })
+    .optional(),
+  input: z.string().max(1000).optional(),
+});
+export type SimulateFlowInput = z.infer<typeof simulateFlowSchema>;
+
+export interface SimulatedMessageDto {
+  from: 'bot' | 'system';
+  text: string;
+  fileName?: string;
+}
+
+export interface SimulateFlowResultDto {
+  messages: SimulatedMessageDto[];
+  state: NonNullable<SimulateFlowInput['state']>;
+  ended: boolean;
 }
 
 /** A new flow starts with a greeting menu so owners have something to edit. */

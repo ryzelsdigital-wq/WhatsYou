@@ -248,6 +248,8 @@ model Tenant {
   googleSheetIntegration GoogleSheetIntegration?
   exportJobs             ExportJob[]
   flows                  Flow[]
+  flowFolders            FlowFolder[]
+  flowNodeStats          FlowNodeStat[]
   answerCache            AnswerCache[]
   flowRuns               FlowRun[]
 
@@ -906,14 +908,53 @@ model Flow {
   enabled   Boolean  @default(false)
   trigger   String   @default("KEYWORD") @db.VarChar(24) // NEW_CUSTOMER | KEYWORD
   keywords  String?  @db.VarChar(500)
-  graph     Json
+  graph     Json // published version customers get
   runsCount Int      @default(0)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  runs FlowRun[]
+  /// All ways this flow starts: [{ id, type: NEW_CUSTOMER | KEYWORD, keywords, match }]
+  triggers    Json?
+  /// Unpublished edits; null when the draft matches the published graph
+  draftGraph  Json?
+  publishedAt DateTime?
+  folderId    String?
+  folder      FlowFolder? @relation(fields: [folderId], references: [id], onDelete: SetNull)
+  /// Set when moved to Trash
+  deletedAt   DateTime?
+
+  runs  FlowRun[]
+  stats FlowNodeStat[]
 
   @@index([tenantId, enabled])
+  @@index([tenantId, deletedAt])
+}
+
+model FlowFolder {
+  id        String   @id @default(cuid())
+  tenantId  String
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  name      String   @db.VarChar(80)
+  createdAt DateTime @default(now())
+  flows     Flow[]
+
+  @@index([tenantId])
+}
+
+/// How many times each step ran, and each menu choice or branch was taken (counts only)
+model FlowNodeStat {
+  id       String @id @default(cuid())
+  tenantId String
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  flowId   String
+  flow     Flow   @relation(fields: [flowId], references: [id], onDelete: Cascade)
+  nodeId   String @db.VarChar(64)
+  /// "" for the step itself, otherwise the menu option / branch id taken
+  handle   String @default("") @db.VarChar(64)
+  count    Int    @default(0)
+
+  @@unique([flowId, nodeId, handle])
+  @@index([tenantId])
 }
 
 model FlowRun {

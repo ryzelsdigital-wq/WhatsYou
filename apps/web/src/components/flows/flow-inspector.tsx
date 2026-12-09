@@ -3,10 +3,12 @@
 import { useRef, useState } from 'react';
 import {
   FLOW_LEAD_FIELDS,
+  FLOW_STAGES,
   FORM_FIELD_TYPES,
   type FlowMedia,
   type FlowNode,
-  type FlowTrigger,
+  type FlowStepAction,
+  type FlowTriggerDef,
   type FormField,
   type TestWebhookResultDto,
 } from '@replymate/shared';
@@ -22,9 +24,162 @@ import { FIELD_LABELS, FIELD_TYPE_LABELS, KEYCAPS, NODE_META } from './flow-node
 
 type AnyData = FlowNode['data'];
 
-export interface TriggerSettings {
-  trigger: FlowTrigger;
-  keywords: string;
+function rid(prefix: string): string {
+  return `${prefix}${Math.random().toString(36).slice(2, 8)}`;
+}
+
+const STAGE_LABELS: Record<string, string> = {
+  NEW: 'New',
+  INTERESTED: 'Interested',
+  FOLLOW_UP: 'Follow up',
+  CONVERTED: 'Converted',
+  LOST: 'Lost',
+};
+
+function TriggersEditor({ triggers, onChange }: { triggers: FlowTriggerDef[]; onChange: (t: FlowTriggerDef[]) => void }) {
+  const update = (i: number, patch: Partial<FlowTriggerDef>) => onChange(triggers.map((t, j) => (j === i ? { ...t, ...patch } : t)));
+  return (
+    <div className="space-y-3">
+      {triggers.map((t, i) => (
+        <div key={t.id} className="space-y-2.5 rounded-2xl bg-fill/8 p-3">
+          <div className="flex items-center gap-2">
+            <Segmented
+              aria-label="Trigger type"
+              value={t.type}
+              onChange={(v) => update(i, { type: v })}
+              options={[
+                { value: 'KEYWORD', label: 'Keyword' },
+                { value: 'NEW_CUSTOMER', label: 'New customer' },
+              ]}
+            />
+            <Button variant="ghost" size="icon" className="ml-auto" aria-label="Remove trigger" onClick={() => onChange(triggers.filter((_, j) => j !== i))}>
+              <X className="h-4 w-4" />
+            </Button>
+          </div>
+          {t.type === 'KEYWORD' ? (
+            <>
+              <Select aria-label="How the message matches" value={t.match} onChange={(e) => update(i, { match: e.target.value as FlowTriggerDef['match'] })}>
+                <option value="exact">Message is exactly</option>
+                <option value="contains">Message contains</option>
+                <option value="starts">Message starts with</option>
+              </Select>
+              <Input
+                aria-label="Keywords"
+                value={t.keywords}
+                placeholder="menu, start, price list"
+                maxLength={500}
+                onChange={(e) => update(i, { keywords: e.target.value })}
+              />
+            </>
+          ) : (
+            <p className="text-[0.75rem] leading-snug text-muted-foreground">
+              Runs on someone’s first message. Only one live flow can use this.
+            </p>
+          )}
+        </div>
+      ))}
+      {triggers.length < 20 && (
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => onChange([...triggers, { id: rid('t'), type: 'KEYWORD', keywords: '', match: 'exact' }])}
+        >
+          <Plus className="h-4 w-4" /> Add trigger
+        </Button>
+      )}
+      <p className="text-[0.75rem] leading-snug text-muted-foreground">
+        Separate keywords with commas. With no triggers, this flow only runs when another flow starts it.
+      </p>
+    </div>
+  );
+}
+
+function ActionsEditor({ actions, onChange }: { actions: FlowStepAction[]; onChange: (a: FlowStepAction[]) => void }) {
+  const update = (i: number, a: FlowStepAction) => onChange(actions.map((x, j) => (j === i ? a : x)));
+  const blank = (type: FlowStepAction['type']): FlowStepAction => {
+    switch (type) {
+      case 'addTag':
+      case 'removeTag':
+        return { type, tag: '' };
+      case 'setField':
+        return { type, field: 'interest', value: '' };
+      case 'setStage':
+        return { type, stage: 'INTERESTED' };
+      default:
+        return { type: 'notifyTeam', text: 'A customer needs attention: {{name}} ({{phone}})' };
+    }
+  };
+  return (
+    <div className="space-y-3">
+      {actions.map((a, i) => (
+        <div key={i} className="space-y-2 rounded-2xl bg-fill/8 p-3">
+          <div className="flex items-center gap-2">
+            <Select aria-label="Action" value={a.type} onChange={(e) => update(i, blank(e.target.value as FlowStepAction['type']))}>
+              <option value="addTag">Add a tag</option>
+              <option value="removeTag">Remove a tag</option>
+              <option value="setField">Save a field</option>
+              <option value="setStage">Set the stage</option>
+              <option value="notifyTeam">Alert your team</option>
+            </Select>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Remove action"
+              disabled={actions.length === 1}
+              onClick={() => onChange(actions.filter((_, j) => j !== i))}
+            >
+              <X className="h-4 w-4" />
+            </Button>
+          </div>
+          {(a.type === 'addTag' || a.type === 'removeTag') && (
+            <Input aria-label="Tag" value={a.tag} placeholder="hot-lead" maxLength={40} onChange={(e) => update(i, { ...a, tag: e.target.value })} />
+          )}
+          {a.type === 'setField' && (
+            <>
+              <Select aria-label="Field" value={a.field} onChange={(e) => update(i, { ...a, field: e.target.value as typeof a.field })}>
+                {FIELD_OPTIONS.map((f) => (
+                  <option key={f} value={f}>
+                    {f === 'variable' ? 'Custom field' : (FIELD_LABELS[f] ?? f)}
+                  </option>
+                ))}
+              </Select>
+              {a.field === 'variable' && (
+                <Input
+                  aria-label="Custom field name"
+                  value={a.variable ?? ''}
+                  placeholder="order_size"
+                  maxLength={40}
+                  onChange={(e) => update(i, { ...a, variable: e.target.value.replace(/[^a-zA-Z0-9_]/g, '_') })}
+                />
+              )}
+              <Input aria-label="Value" value={a.value} placeholder="e.g. Wholesale or {{last_answer}}" maxLength={500} onChange={(e) => update(i, { ...a, value: e.target.value })} />
+            </>
+          )}
+          {a.type === 'setStage' && (
+            <Select aria-label="Stage" value={a.stage} onChange={(e) => update(i, { ...a, stage: e.target.value as typeof a.stage })}>
+              {FLOW_STAGES.map((st) => (
+                <option key={st} value={st}>
+                  {STAGE_LABELS[st]}
+                </option>
+              ))}
+            </Select>
+          )}
+          {a.type === 'notifyTeam' && (
+            <>
+              <Textarea aria-label="Alert text" rows={3} value={a.text} maxLength={500} onChange={(e) => update(i, { ...a, text: e.target.value })} />
+              <p className="text-[0.75rem] leading-snug text-muted-foreground">Shows in your notifications, and on WhatsApp if an alert number is set in Settings.</p>
+            </>
+          )}
+        </div>
+      ))}
+      {actions.length < 10 && (
+        <Button variant="ghost" size="sm" onClick={() => onChange([...actions, blank('addTag')])}>
+          <Plus className="h-4 w-4" /> Add action
+        </Button>
+      )}
+      <p className="text-[0.75rem] text-muted-foreground">Actions run silently: the customer doesn’t see them.</p>
+    </div>
+  );
 }
 
 function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
@@ -333,17 +488,19 @@ export function FlowInspector({
   onChange,
   onDelete,
   onRemoveOption,
-  trigger,
-  onTriggerChange,
+  triggers,
+  onTriggersChange,
+  otherFlows = [],
   availableKeys = [],
 }: {
   availableKeys?: string[];
+  otherFlows?: Array<{ id: string; name: string }>;
   node: FlowNode | null;
   onChange: (data: AnyData) => void;
   onDelete: () => void;
   onRemoveOption: (optionId: string) => void;
-  trigger: TriggerSettings;
-  onTriggerChange: (t: TriggerSettings) => void;
+  triggers: FlowTriggerDef[];
+  onTriggersChange: (t: FlowTriggerDef[]) => void;
 }) {
   if (!node) {
     return (
@@ -375,32 +532,105 @@ export function FlowInspector({
 
       <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5">
         {node.type === 'start' && (
+          <Field label="Start this flow when">
+            <TriggersEditor triggers={triggers} onChange={onTriggersChange} />
+          </Field>
+        )}
+
+        {node.type === 'actions' && <ActionsEditor actions={node.data.actions} onChange={(actions) => set({ actions })} />}
+
+        {node.type === 'randomizer' && (
           <>
-            <Field label="Start this flow when">
+            <div className="space-y-2">
+              {node.data.branches.map((b, i) => (
+                <div key={b.id} className="flex items-center gap-2">
+                  <Input
+                    aria-label="Branch name"
+                    value={b.label}
+                    maxLength={40}
+                    onChange={(e) => set({ branches: node.data.branches.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)) })}
+                  />
+                  <Input
+                    aria-label="Weight"
+                    type="number"
+                    min={1}
+                    max={100}
+                    className="w-20"
+                    value={b.weight}
+                    onChange={(e) =>
+                      set({
+                        branches: node.data.branches.map((x, j) =>
+                          j === i ? { ...x, weight: Math.min(100, Math.max(1, Number(e.target.value) || 1)) } : x,
+                        ),
+                      })
+                    }
+                  />
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Remove branch"
+                    disabled={node.data.branches.length <= 2}
+                    onClick={() => onRemoveOption(b.id)}
+                  >
+                    <X className="h-4 w-4" />
+                  </Button>
+                </div>
+              ))}
+            </div>
+            {node.data.branches.length < 6 && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() =>
+                  set({
+                    branches: [
+                      ...node.data.branches,
+                      { id: rid('b'), label: String.fromCharCode(65 + node.data.branches.length), weight: 50 },
+                    ],
+                  })
+                }
+              >
+                <Plus className="h-4 w-4" /> Add branch
+              </Button>
+            )}
+            <p className="text-[0.75rem] leading-snug text-muted-foreground">
+              Each customer goes down one branch at random. Bigger numbers get more customers. Use it to test two messages.
+            </p>
+          </>
+        )}
+
+        {node.type === 'startFlow' && (
+          <Field label="Flow to start" hint="This flow ends and the chosen one starts from its beginning.">
+            <Select aria-label="Flow to start" value={node.data.flowId} onChange={(e) => set({ flowId: e.target.value })}>
+              <option value="">Choose a flow</option>
+              {otherFlows.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        )}
+
+        {node.type === 'comment' && (
+          <>
+            <Field label="Note">
+              <Textarea rows={5} value={node.data.text} maxLength={1000} placeholder="Explain this part for your team" onChange={(e) => set({ text: e.target.value })} />
+            </Field>
+            <Field label="Colour">
               <Segmented
-                aria-label="Start this flow when"
-                value={trigger.trigger}
-                onChange={(v) => onTriggerChange({ ...trigger, trigger: v })}
+                aria-label="Colour"
+                value={node.data.color}
+                onChange={(color) => set({ color })}
                 options={[
-                  { value: 'NEW_CUSTOMER', label: 'New customer' },
-                  { value: 'KEYWORD', label: 'Keyword' },
+                  { value: 'yellow', label: 'Yellow' },
+                  { value: 'blue', label: 'Blue' },
+                  { value: 'green', label: 'Green' },
+                  { value: 'pink', label: 'Pink' },
                 ]}
               />
             </Field>
-            {trigger.trigger === 'KEYWORD' ? (
-              <Field label="Keywords" hint="Separate with commas. The flow starts when a message is one of these words, any time.">
-                <Input
-                  value={trigger.keywords}
-                  placeholder="menu, start, price list"
-                  maxLength={500}
-                  onChange={(e) => onTriggerChange({ ...trigger, keywords: e.target.value })}
-                />
-              </Field>
-            ) : (
-              <p className="text-[0.8125rem] leading-snug text-muted-foreground">
-                Runs on someone’s first message. Only one new-customer flow can be on at a time.
-              </p>
-            )}
+            <p className="text-[0.75rem] text-muted-foreground">Customers never see notes.</p>
           </>
         )}
 
