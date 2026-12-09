@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { memo, useRef, useState } from 'react';
 import {
   FLOW_LEAD_FIELDS,
   FLOW_STAGES,
@@ -484,7 +484,7 @@ function WebhookTester({ data }: { data: Extract<FlowNode, { type: 'webhook' }>[
 
 const FIELD_OPTIONS = [...FLOW_LEAD_FIELDS, 'variable'] as const;
 
-export function FlowInspector({
+export const FlowInspector = memo(function FlowInspector({
   node,
   onChange,
   onDelete,
@@ -955,4 +955,4 @@ export function FlowInspector({
       </div>
     </div>
   );
-}
+});

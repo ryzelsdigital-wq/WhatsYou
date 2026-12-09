@@ -131,6 +131,10 @@
     overflow: hidden;
     pointer-events: none;
     background: hsl(var(--background));
+    /* Own GPU layer: the blurred blobs are drawn once, not on every scroll */
+    transform: translateZ(0);
+    will-change: transform;
+    contain: strict;
   }
   .ambient::before,
   .ambient::after,
@@ -165,8 +169,8 @@
 
   .glass {
     background: hsl(var(--glass-bg) / var(--glass-alpha));
-    -webkit-backdrop-filter: blur(28px) saturate(180%);
-    backdrop-filter: blur(28px) saturate(180%);
+    -webkit-backdrop-filter: blur(18px) saturate(170%);
+    backdrop-filter: blur(18px) saturate(170%);
     border: 1px solid hsl(var(--glass-border) / var(--glass-border-alpha));
     box-shadow:
       inset 0 1px 0 0 hsl(var(--glass-highlight) / var(--glass-highlight-alpha)),
@@ -175,8 +179,8 @@
   }
   .glass-strong {
     background: hsl(var(--glass-bg) / var(--glass-strong-alpha));
-    -webkit-backdrop-filter: blur(40px) saturate(190%);
-    backdrop-filter: blur(40px) saturate(190%);
+    -webkit-backdrop-filter: blur(24px) saturate(180%);
+    backdrop-filter: blur(24px) saturate(180%);
     border: 1px solid hsl(var(--glass-border) / var(--glass-border-alpha));
     box-shadow:
       inset 0 1px 0 0 hsl(var(--glass-highlight) / var(--glass-highlight-alpha)),
@@ -230,6 +234,32 @@
     font-weight: 700;
     letter-spacing: -0.026em;
   }
+}
+
+/* Lighter effects for slower computers: same look, no live blur */
+.fx-lite .glass,
+.fx-lite .glass-strong {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: hsl(var(--card));
+}
+.fx-lite .ambient::before,
+.fx-lite .ambient::after,
+.fx-lite .ambient > span {
+  filter: blur(60px);
+}
+.fx-lite [class*='backdrop-blur'] {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+/* Surfaces over the flow canvas never blur: the canvas repaints on every drag */
+.solid-surface {
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--glass-border) / var(--glass-border-alpha));
+  box-shadow:
+    inset 0 1px 0 0 hsl(var(--glass-highlight) / var(--glass-highlight-alpha)),
+    0 12px 32px -12px hsl(var(--shadow-tint) / 0.22);
 }
 
 @media (prefers-reduced-transparency: reduce) {

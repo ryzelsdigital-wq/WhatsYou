@@ -300,7 +300,7 @@ function Editor({ initialFlow, allFlows }: { initialFlow: FlowDto; allFlows: Flo
 
   const selected = nodes.find((n) => n.id === selectedId) ?? null;
   // Names collected by forms and questions, offered as {{name}} in webhooks
-  const availableKeys = useMemo(() => {
+  const availableKeysText = useMemo(() => {
     const keys = new Set<string>();
     for (const n of nodes) {
       const d = n.data as Record<string, unknown>;
@@ -308,9 +308,11 @@ function Editor({ initialFlow, allFlows }: { initialFlow: FlowDto; allFlows: Flo
       if (n.type === 'question' && d.saveTo === 'variable' && typeof d.variable === 'string' && d.variable) keys.add(d.variable);
     }
     for (const k of ['phone', 'name', 'city', 'interest', 'budget', 'last_answer', 'tags']) keys.delete(k);
-    return [...keys];
+    return [...keys].join('\n');
   }, [nodes]);
-  const selectedStep: FlowNode | null = selected ? (toGraph([selected], []).nodes[0] ?? null) : null;
+  // Stable values so dragging other steps doesn't re-render the side panel
+  const availableKeys = useMemo(() => (availableKeysText ? availableKeysText.split('\n') : []), [availableKeysText]);
+  const selectedStep: FlowNode | null = useMemo(() => (selected ? (toGraph([selected], []).nodes[0] ?? null) : null), [selected]);
   const flowNames = useMemo(() => Object.fromEntries(allFlows.map((f) => [f.id, f.name])), [allFlows]);
   const otherFlows = useMemo(() => allFlows.filter((f) => f.id !== flow.id).map((f) => ({ id: f.id, name: f.name })), [allFlows, flow.id]);
   const statsValue = useMemo(() => ({ show: showStats, nodes: metrics?.nodes ?? {} }), [showStats, metrics]);
@@ -376,6 +378,12 @@ function Editor({ initialFlow, allFlows }: { initialFlow: FlowDto; allFlows: Flo
     } else return;
     setEdges((es) => es.filter((e) => !(e.source === selected.id && e.sourceHandle === optionId)));
   }
+
+  const handlers = useRef({ updateSelected, deleteSelected, removeOption });
+  handlers.current = { updateSelected, deleteSelected, removeOption };
+  const onInspectorChange = useCallback((d: FlowNode['data']) => handlers.current.updateSelected(d), []);
+  const onInspectorDelete = useCallback(() => handlers.current.deleteSelected(), []);
+  const onInspectorRemoveOption = useCallback((id: string) => handlers.current.removeOption(id), []);
 
   async function publish() {
     setBusy('publish');
@@ -561,7 +569,7 @@ function Editor({ initialFlow, allFlows }: { initialFlow: FlowDto; allFlows: Flo
                 ['Passed to team', metrics?.handedToTeam],
                 ['In progress', metrics?.inProgress],
               ].map(([label, v]) => (
-                <div key={label as string} className="glass rounded-2xl px-4 py-2.5">
+                <div key={label as string} className="solid-surface rounded-2xl px-4 py-2.5">
                   <p className="text-[0.75rem] text-muted-foreground">{label}</p>
                   <p className="text-[1.25rem] font-semibold tabular-nums">{v === undefined ? '–' : (v as number).toLocaleString()}</p>
                 </div>
@@ -570,13 +578,13 @@ function Editor({ initialFlow, allFlows }: { initialFlow: FlowDto; allFlows: Flo
           )}
 
           <div className="flex min-h-0 flex-1 flex-col gap-4 lg:flex-row">
-            <div ref={canvasRef} className="glass relative min-h-[24rem] flex-1 overflow-hidden rounded-[1.375rem]">
+            <div ref={canvasRef} className="solid-surface relative min-h-[24rem] flex-1 overflow-hidden rounded-[1.375rem]">
               <div className="absolute left-3 top-3 z-10">
                 <Button size="sm" onClick={() => setAdding((v) => !v)} aria-expanded={adding}>
                   {adding ? <X className="h-4 w-4" /> : <Plus className="h-4 w-4" />} Add step
                 </Button>
                 {adding && (
-                  <div className="glass-strong mt-2 max-h-[min(30rem,70vh)] w-[min(22rem,calc(100vw-3rem))] overflow-y-auto rounded-2xl p-2 shadow-[0_16px_40px_-16px_hsl(var(--shadow-tint)/0.5)]">
+                  <div className="solid-surface mt-2 max-h-[min(30rem,70vh)] overscroll-contain w-[min(22rem,calc(100vw-3rem))] overflow-y-auto rounded-2xl p-2 shadow-[0_16px_40px_-16px_hsl(var(--shadow-tint)/0.5)]">
                     {STEP_GROUPS.map((g) => (
                       <div key={g.title} className="py-1">
                         <p className="px-2.5 pb-1 pt-1.5 text-[0.75rem] font-medium text-muted-foreground">{g.title}</p>
@@ -627,7 +635,7 @@ function Editor({ initialFlow, allFlows }: { initialFlow: FlowDto; allFlows: Flo
                 <Controls showInteractive={false} position="bottom-left" />
               </ReactFlow>
               {!selectedStep && !adding && (
-                <p className="pointer-events-none absolute bottom-4 right-4 hidden max-w-xs rounded-xl bg-[hsl(var(--glass-bg)/0.85)] px-3 py-2 text-right text-[0.75rem] leading-snug text-muted-foreground backdrop-blur sm:block">
+                <p className="pointer-events-none absolute bottom-4 right-4 hidden max-w-xs rounded-xl bg-[hsl(var(--card)/0.92)] px-3 py-2 text-right text-[0.75rem] leading-snug text-muted-foreground sm:block">
                   Click a step to edit it. Drag from a dot on its right to connect the next step. Changes save as a draft until you publish.
                 </p>
               )}
@@ -635,15 +643,15 @@ function Editor({ initialFlow, allFlows }: { initialFlow: FlowDto; allFlows: Flo
 
             <aside
               className={cn(
-                'glass-strong shrink-0 overflow-hidden rounded-[1.375rem] max-lg:max-h-[60vh] lg:w-[22rem]',
+                'solid-surface shrink-0 overflow-hidden rounded-[1.375rem] max-lg:max-h-[60vh] lg:w-[22rem]',
                 !selectedStep && 'hidden',
               )}
             >
               <FlowInspector
                 node={selectedStep}
-                onChange={updateSelected}
-                onDelete={deleteSelected}
-                onRemoveOption={removeOption}
+                onChange={onInspectorChange}
+                onDelete={onInspectorDelete}
+                onRemoveOption={onInspectorRemoveOption}
                 triggers={triggers}
                 onTriggersChange={setTriggers}
                 otherFlows={otherFlows}

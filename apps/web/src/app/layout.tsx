@@ -16,7 +16,7 @@ export const viewport: Viewport = {
 };
 
 // Applies the saved theme before first paint to avoid a light/dark flash
-const themeScript = `(function(){try{var t=localStorage.getItem('ryzels-theme')||'system';var d=t==='dark'||(t==='system'&&window.matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.classList.toggle('dark',d);}catch(e){}})();`;
+const themeScript = `(function(){try{var t=localStorage.getItem('ryzels-theme')||'system';var d=t==='dark'||(t==='system'&&window.matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.classList.toggle('dark',d);var f=localStorage.getItem('ryzels-effects')||'auto';var n=navigator,lite=f==='lite'||(f==='auto'&&((n.hardwareConcurrency&&n.hardwareConcurrency<=4)||(n.deviceMemory&&n.deviceMemory<=4)));document.documentElement.classList.toggle('fx-lite',!!lite);}catch(e){}})();`;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (

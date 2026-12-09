@@ -1,13 +1,64 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { AuthUserDto } from '@replymate/shared';
 import { Avatar } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ListGroup, ListRow } from '@/components/ui/list';
 import { Notice } from '@/components/ui/notice';
+import { Segmented } from '@/components/ui/segmented';
 import { ApiError, apiFetch } from '@/lib/api-client';
+
+type Effects = 'auto' | 'full' | 'lite';
+
+/** Same rule as the early script in the root layout. */
+function applyEffects(mode: Effects) {
+  const n = navigator as Navigator & { deviceMemory?: number };
+  const slow = (n.hardwareConcurrency ?? 8) <= 4 || (n.deviceMemory ?? 8) <= 4;
+  document.documentElement.classList.toggle('fx-lite', mode === 'lite' || (mode === 'auto' && slow));
+}
+
+function EffectsSetting() {
+  const [mode, setMode] = useState<Effects>('auto');
+  useEffect(() => {
+    try {
+      const v = localStorage.getItem('ryzels-effects');
+      if (v === 'full' || v === 'lite') setMode(v);
+    } catch {
+      /* storage blocked */
+    }
+  }, []);
+  const change = (v: Effects) => {
+    setMode(v);
+    try {
+      localStorage.setItem('ryzels-effects', v);
+    } catch {
+      /* storage blocked */
+    }
+    applyEffects(v);
+  };
+  return (
+    <ListGroup
+      title="Appearance"
+      footer="Light turns off the frosted-glass blur, which makes scrolling and dragging smoother on slower computers. Auto picks for you. Saved on this device."
+    >
+      <ListRow label="Visual effects">
+        <Segmented
+          size="sm"
+          aria-label="Visual effects"
+          value={mode}
+          onChange={change}
+          options={[
+            { value: 'auto', label: 'Auto' },
+            { value: 'full', label: 'Full' },
+            { value: 'lite', label: 'Light' },
+          ]}
+        />
+      </ListRow>
+    </ListGroup>
+  );
+}
 
 const ROLE_LABEL: Record<string, string> = { CLIENT_OWNER: 'Owner', CLIENT_AGENT: 'Team member', SUPER_ADMIN: 'Admin' };
 
@@ -59,6 +110,8 @@ export function ProfileSection({ user, onSaved }: { user: AuthUserDto; onSaved: 
           {saving ? 'Saving…' : 'Save name'}
         </Button>
       </div>
+
+      <EffectsSetting />
     </div>
   );
 }
