@@ -28,6 +28,46 @@ const structuredReplySchema = z.object({
   confidence: z.number().min(0).max(1),
 });
 
+type ImprovementRow = { kind: string; phrase: string | null; text: string };
+
+function aliasPhrases(phrase: string | null): string[] {
+  return (phrase ?? '')
+    .split(',')
+    .map((p) => p.trim().toLowerCase())
+    .filter((p) => p.length >= 2);
+}
+
+function mentions(text: string, phrase: string): boolean {
+  const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(^|[^\\p{L}\\p{N}])${escaped}($|[^\\p{L}\\p{N}])`, 'iu').test(text);
+}
+
+/** Adds what the customer means to the search when they use one of the owner's alias words. */
+export function expandWithAliases(searchQuery: string, customerText: string, rows: ImprovementRow[]): string {
+  const extra: string[] = [];
+  for (const r of rows) {
+    if (r.kind !== 'ALIAS') continue;
+    if (aliasPhrases(r.phrase).some((p) => mentions(customerText, p) || mentions(searchQuery, p))) extra.push(r.text);
+  }
+  return extra.length ? `${searchQuery} ${extra.join(' ')}`.slice(0, 1000) : searchQuery;
+}
+
+/** The owner's corrections as prompt lines, capped so they can't crowd out the knowledge. */
+export function formatImprovements(rows: ImprovementRow[]): string {
+  const lines: string[] = [];
+  let size = 0;
+  for (const r of rows) {
+    const line =
+      r.kind === 'ALIAS'
+        ? `- When a customer says ${aliasPhrases(r.phrase).map((p) => `"${p}"`).join(' or ')}, they mean: ${r.text}`
+        : `- ${r.text}`;
+    if (size + line.length > 4000) break;
+    lines.push(line);
+    size += line.length;
+  }
+  return lines.length ? lines.join('\n') : 'None';
+}
+
 /** WhatsApp bolds with *one* star and has no headings, so convert common Markdown. */
 export function toWhatsAppFormatting(text: string): string {
   return text
@@ -186,6 +226,16 @@ export class RagPipelineService {
           where: { tenantId: params.tenantId, status: 'READY' },
         }),
       ]);
+      // The owner's standing corrections ("Improvements" in the Assistant page)
+      const improvements = await Promise.resolve()
+        .then(() =>
+          rawPrisma.assistantImprovement.findMany({
+            where: { tenantId: params.tenantId, enabled: true },
+            orderBy: { createdAt: 'asc' },
+            select: { kind: true, phrase: true, text: true },
+          }),
+        )
+        .catch(() => [] as Array<{ kind: string; phrase: string | null; text: string }>);
 
       const chatClient = createChatProvider(settings, params.platformKeys);
       // Non-removable platform rules + reply check (independent of the owner's settings)
@@ -254,6 +304,9 @@ export class RagPipelineService {
           // Fall back cleanly to raw customer query if rewrite fails
         }
       }
+
+      // Words customers use for a product are added to the search, e.g. "weathershield" also finds Weather Defender
+      searchQuery = expandWithAliases(searchQuery, params.query, improvements);
 
       const questionLanguage = detectLanguage(params.query);
       const useAnswerMemory =
@@ -480,6 +533,7 @@ export class RagPipelineService {
           ),
           contact_info: settings.contactInfo ?? 'Not specified',
           custom_instructions: settings.customInstructions ?? 'None',
+          improvements: formatImprovements(improvements),
           retrieved_chunks: formattedChunks,
         },
         settings.promptVersion || 'v1',

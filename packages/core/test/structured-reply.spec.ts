@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseStructuredReply } from '../src/rag/rag-pipeline.service';
+import { expandWithAliases, formatImprovements, parseStructuredReply } from '../src/rag/rag-pipeline.service';
 
 describe('parseStructuredReply', () => {
   it('accepts a normal reply', () => {
@@ -26,5 +26,25 @@ describe('parseStructuredReply', () => {
   });
   it('fails only when there is nothing to send', () => {
     expect(() => parseStructuredReply({ handoff: false })).toThrow();
+  });
+});
+
+describe('owner improvements', () => {
+  const rows = [
+    { kind: 'ALIAS', phrase: 'weathershield, weather shield', text: 'Ace Weather Defender (exterior paint)' },
+    { kind: 'NOTE', phrase: null, text: 'Always ask for the city before giving a price.' },
+  ];
+  it('adds what the customer means to the search', () => {
+    expect(expandWithAliases('weathershield price', 'Weathershield ka rate?', rows)).toBe('weathershield price Ace Weather Defender (exterior paint)');
+    expect(expandWithAliases('gloss enamel', 'gloss enamel', rows)).toBe('gloss enamel');
+  });
+  it('matches whole words only', () => {
+    expect(expandWithAliases('x', 'weathershieldx', rows)).toBe('x');
+  });
+  it('writes prompt lines', () => {
+    expect(formatImprovements(rows)).toBe(
+      '- When a customer says "weathershield" or "weather shield", they mean: Ace Weather Defender (exterior paint)\n- Always ask for the city before giving a price.',
+    );
+    expect(formatImprovements([])).toBe('None');
   });
 });

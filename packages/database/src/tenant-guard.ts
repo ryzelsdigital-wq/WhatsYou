@@ -31,6 +31,8 @@ export const STRICT_TENANT_MODELS = new Set<string>([
   'FlowFolder',
   'FlowNodeStat',
   'HandoffLog',
+  'AssistantFaq',
+  'AssistantImprovement',
 ]);
 
 /**

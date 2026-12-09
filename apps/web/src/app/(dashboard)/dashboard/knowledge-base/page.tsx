@@ -15,6 +15,7 @@ import {
   HelpCircle,
   Loader2,
   RefreshCw,
+  Download,
   Send,
   Sparkles,
   Trash2,
@@ -25,7 +26,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { ApiError, apiFetch } from '@/lib/api-client';
+import { ApiError, apiDownload, apiFetch } from '@/lib/api-client';
 import { humanize } from '@/lib/labels';
 
 const DOC_STATUS_BADGE: Record<
@@ -150,6 +151,18 @@ export default function KnowledgeBasePage() {
       setError(err instanceof ApiError ? err.message : 'URL ingestion failed.');
     } finally {
       setUploading(false);
+    }
+  }
+
+  const [downloading, setDownloading] = useState<string | null>(null);
+  async function handleDownload(id: string, name: string) {
+    setDownloading(id);
+    try {
+      await apiDownload(`/knowledge-base/documents/${id}/download`, name);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not download the file.');
+    } finally {
+      setDownloading(null);
     }
   }
 
@@ -459,6 +472,22 @@ export default function KnowledgeBasePage() {
                             </div>
                           </div>
                           <div className="flex items-center gap-1.5">
+                            {doc.sourceType === 'FILE' && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                aria-label={`Download ${doc.title}`}
+                                title="Download the original file"
+                                disabled={downloading === doc.id}
+                                onClick={() => void handleDownload(doc.id, doc.fileName || doc.title)}
+                              >
+                                {downloading === doc.id ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  <Download className="h-3.5 w-3.5" />
+                                )}
+                              </Button>
+                            )}
                             <Button
                               variant="outline"
                               size="sm"

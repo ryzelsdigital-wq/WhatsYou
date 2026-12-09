@@ -15,8 +15,10 @@ import {
   Lightbulb,
   Loader2,
   Mic,
+  Plus,
   RefreshCw,
   SearchX,
+  Sparkles,
   Workflow,
   XCircle,
 } from 'lucide-react';
@@ -82,7 +84,13 @@ function AlertLine({ item }: { item: HandoffLogDto }) {
   );
 }
 
-export function AssistantDebugging() {
+export function AssistantDebugging({
+  onAddFaq,
+  onAddImprovement,
+}: {
+  onAddFaq?: (question: string) => void;
+  onAddImprovement?: () => void;
+} = {}) {
   const [data, setData] = useState<HandoffLogListDto | null>(null);
   const [kind, setKind] = useState<HandoffKind | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -238,6 +246,20 @@ export function AssistantDebugging() {
                             : `${item.sourcesFound} Knowledge ${item.sourcesFound === 1 ? 'match' : 'matches'}`}
                           {item.topScore !== null && item.sourcesFound > 0 ? `, best ${Math.round(item.topScore * 100)}%` : ''}
                         </span>
+                      )}
+                    </div>
+                  )}
+                  {item.question && item.kind !== 'TEAM' && item.kind !== 'VOICE_NOTE' && item.kind !== 'MEDIA' && (onAddFaq || onAddImprovement) && (
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      {onAddFaq && (
+                        <Button size="sm" variant="outline" onClick={() => onAddFaq(item.question!)}>
+                          <Plus className="h-4 w-4" /> Add as FAQ
+                        </Button>
+                      )}
+                      {onAddImprovement && (
+                        <Button size="sm" variant="ghost" onClick={onAddImprovement}>
+                          <Sparkles className="h-4 w-4" /> Add an improvement
+                        </Button>
                       )}
                     </div>
                   )}

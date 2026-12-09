@@ -25,6 +25,7 @@ import { requireTenantId } from '@replymate/database';
 import {
   type AiSettingsDto,
   ALLOWED_DOCUMENT_EXTENSIONS,
+  ASSISTANT_FAQ_FILE_NAME,
   ALLOWED_DOCUMENT_MIME_TYPES,
   type BusinessHoursMap,
   type DocumentDto,
@@ -127,7 +128,8 @@ export class KnowledgeBaseService {
       );
     }
 
-    const existingDocs = await this.prisma.scoped.document.count({});
+    // The hidden FAQ document doesn't use up the plan's document limit
+    const existingDocs = await this.prisma.scoped.document.count({ where: { NOT: { fileName: ASSISTANT_FAQ_FILE_NAME } } });
     if (existingDocs >= limits.maxDocuments) {
       throw new ForbiddenException(
         `Document limit reached (${existingDocs}/${limits.maxDocuments}). Delete a document or upgrade your plan.`,
@@ -206,7 +208,8 @@ export class KnowledgeBaseService {
     }
 
     const summary = await this.usageService.getTenantUsageSummary(tenantId);
-    const existingDocs = await this.prisma.scoped.document.count({});
+    // The hidden FAQ document doesn't use up the plan's document limit
+    const existingDocs = await this.prisma.scoped.document.count({ where: { NOT: { fileName: ASSISTANT_FAQ_FILE_NAME } } });
     if (existingDocs >= summary.limits.maxDocuments) {
       throw new ForbiddenException(
         `Document limit reached (${existingDocs}/${summary.limits.maxDocuments}).`,
@@ -246,6 +249,19 @@ export class KnowledgeBaseService {
     });
 
     return { id: doc.id, status: 'PENDING' };
+  }
+
+  /** The original uploaded file, for the Download button. Website sources have no file. */
+  async downloadDocument(documentId: string): Promise<{ buffer: Buffer; contentType: string; fileName: string }> {
+    const doc = await this.prisma.scoped.document.findUnique({ where: { id: documentId } });
+    if (!doc) throw new NotFoundException('Document not found.');
+    if (doc.sourceType !== 'FILE' || !doc.storageKey) {
+      throw new BadRequestException('Only uploaded files can be downloaded. Website sources are read from the website.');
+    }
+    const buffer = await this.storage.downloadBuffer(doc.storageKey).catch(() => {
+      throw new NotFoundException('The original file is no longer available. Upload it again.');
+    });
+    return { buffer, contentType: doc.mimeType || 'application/octet-stream', fileName: doc.fileName || `${doc.title}.txt` };
   }
 
   async reindexDocument(documentId: string): Promise<{ id: string; status: 'PENDING' }> {

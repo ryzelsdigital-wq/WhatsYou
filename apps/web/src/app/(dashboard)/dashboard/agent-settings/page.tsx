@@ -31,6 +31,8 @@ import { ApiError, apiFetch } from '@/lib/api-client';
 import { cn } from '@/lib/utils';
 import { TopicProtection, type TopicSettings } from '@/components/assistant/topic-protection';
 import { AssistantDebugging } from '@/components/assistant/assistant-debugging';
+import { AssistantFaqs } from '@/components/assistant/assistant-faqs';
+import { AssistantImprovements } from '@/components/assistant/assistant-improvements';
 import type { HandoffLogListDto } from '@replymate/shared';
 
 interface AiSettingsState extends TopicSettings {
@@ -131,6 +133,8 @@ const TABS = [
   { key: 'general', label: 'General' },
   { key: 'business', label: 'Business' },
   { key: 'topics', label: 'Topics' },
+  { key: 'faqs', label: 'FAQs' },
+  { key: 'improvements', label: 'Improvements' },
   { key: 'hours', label: 'Hours' },
   { key: 'alerts', label: 'Alerts' },
   { key: 'ai', label: 'AI model' },
@@ -229,6 +233,7 @@ export default function AgentSettingsPage() {
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<TabKey>('general');
   const [alertSameAsBusiness, setAlertSameAsBusiness] = useState(false);
+  const [faqDraft, setFaqDraft] = useState<string | null>(null);
   // Warn when alerts go to the number the assistant itself runs on
   const savedAlertPhone = saved?.ownerAlertPhone ?? null;
   useEffect(() => {
@@ -760,7 +765,19 @@ export default function AgentSettingsPage() {
             </>
           )}
 
-          {tab === 'debug' && <AssistantDebugging />}
+          {tab === 'faqs' && <AssistantFaqs prefillQuestion={faqDraft} onPrefillUsed={() => setFaqDraft(null)} />}
+
+          {tab === 'improvements' && <AssistantImprovements />}
+
+          {tab === 'debug' && (
+            <AssistantDebugging
+              onAddFaq={(q) => {
+                setFaqDraft(q);
+                selectTab('faqs');
+              }}
+              onAddImprovement={() => selectTab('improvements')}
+            />
+          )}
 
           {tab === 'advanced' && (
             <>

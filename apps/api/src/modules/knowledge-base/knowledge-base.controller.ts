@@ -7,10 +7,12 @@ import {
   Param,
   Patch,
   Post,
+  Res,
   UploadedFile,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import type { Response } from 'express';
 import {
   type AiSettingsDto,
   ingestUrlSchema,
@@ -68,6 +70,16 @@ export class KnowledgeBaseController {
     @Body(new ZodValidationPipe(ingestUrlSchema)) body: IngestUrlInput,
   ) {
     return this.kbService.ingestUrl(actor, body);
+  }
+
+  @Roles('CLIENT_OWNER', 'CLIENT_AGENT')
+  @Get('documents/:id/download')
+  async downloadDocument(@Param('id') id: string, @Res() res: Response): Promise<void> {
+    const file = await this.kbService.downloadDocument(id);
+    res.setHeader('Content-Type', file.contentType);
+    res.setHeader('Content-Disposition', `attachment; filename="${file.fileName.replace(/["\\\r\n]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(file.fileName)}`);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.send(file.buffer);
   }
 
   @Roles('CLIENT_OWNER')

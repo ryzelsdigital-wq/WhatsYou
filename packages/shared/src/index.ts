@@ -14,3 +14,4 @@ export * from './schemas/flow.schema';
 export * from './schemas/contacts.schema';
 export * from './types/api';
 export * from './schemas/assistant-debug.schema';
+export * from './schemas/assistant-training.schema';

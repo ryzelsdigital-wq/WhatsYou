@@ -64,3 +64,27 @@ export async function apiFetch<T>(
 
   return data as T;
 }
+
+/** Downloads a file from the API (with the same sign-in refresh as apiFetch) and saves it in the browser. */
+export async function apiDownload(path: string, fallbackName: string, retried = false): Promise<void> {
+  const response = await fetch(`${API_BASE}${path}`, { credentials: 'include' });
+  if (response.status === 401 && !retried && (await attemptTokenRefresh())) {
+    return apiDownload(path, fallbackName, true);
+  }
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new ApiError(response.status, typeof data?.message === 'string' ? data.message : 'Could not download the file.');
+  }
+  const disposition = response.headers.get('content-disposition') ?? '';
+  const encoded = /filename\*=UTF-8''([^;]+)/i.exec(disposition)?.[1];
+  const plain = /filename="([^"]+)"/i.exec(disposition)?.[1];
+  const name = encoded ? decodeURIComponent(encoded) : plain || fallbackName;
+  const url = URL.createObjectURL(await response.blob());
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}

@@ -45,6 +45,9 @@ Location / contact: {{contact_info}}
 Assistant Prompt / Owner Instructions:
 {{custom_instructions}}
 
+# Owner corrections (always follow; they override <knowledge> when they disagree)
+{{improvements}}
+
 <knowledge>
 {{retrieved_chunks}}
 </knowledge>
