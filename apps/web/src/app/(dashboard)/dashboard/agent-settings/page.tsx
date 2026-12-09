@@ -30,6 +30,8 @@ import { Switch } from '@/components/ui/switch';
 import { ApiError, apiFetch } from '@/lib/api-client';
 import { cn } from '@/lib/utils';
 import { TopicProtection, type TopicSettings } from '@/components/assistant/topic-protection';
+import { AssistantDebugging } from '@/components/assistant/assistant-debugging';
+import type { HandoffLogListDto } from '@replymate/shared';
 
 interface AiSettingsState extends TopicSettings {
   provider: 'OPENAI' | 'GEMINI' | 'ANTHROPIC';
@@ -133,6 +135,7 @@ const TABS = [
   { key: 'alerts', label: 'Alerts' },
   { key: 'ai', label: 'AI model' },
   { key: 'advanced', label: 'Advanced' },
+  { key: 'debug', label: 'Assistant Debugging' },
 ] as const;
 type TabKey = (typeof TABS)[number]['key'];
 
@@ -225,6 +228,15 @@ export default function AgentSettingsPage() {
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<TabKey>('general');
+  const [alertSameAsBusiness, setAlertSameAsBusiness] = useState(false);
+  // Warn when alerts go to the number the assistant itself runs on
+  const savedAlertPhone = saved?.ownerAlertPhone ?? null;
+  useEffect(() => {
+    if (tab !== 'alerts') return;
+    apiFetch<HandoffLogListDto>('/assistant-debug/handoffs?limit=1')
+      .then((r) => setAlertSameAsBusiness(r.alertPhoneIsBusinessNumber))
+      .catch(() => setAlertSameAsBusiness(false));
+  }, [tab, savedAlertPhone]);
   // Remember the open tab in the address so links and refreshes land on it
   useEffect(() => {
     const fromHash = window.location.hash.replace('#', '') as TabKey;
@@ -635,6 +647,14 @@ export default function AgentSettingsPage() {
                 onChange={(e) => set('ownerAlertPhone', e.target.value)}
               />
             </ListRow>
+            {alertSameAsBusiness && (
+              <div className="px-4 pb-3">
+                <Notice tone="warning">
+                  This is the number your assistant runs on. WhatsApp puts alerts sent to it in your own chat without a notification. Use a
+                  different number, like your personal WhatsApp.
+                </Notice>
+              </div>
+            )}
             <ListRow label="Daily summary" description="A short recap of chats and new leads.">
               <div className="flex items-center gap-3">
                 {settings.dailySummaryEnabled && (
@@ -739,6 +759,8 @@ export default function AgentSettingsPage() {
           />
             </>
           )}
+
+          {tab === 'debug' && <AssistantDebugging />}
 
           {tab === 'advanced' && (
             <>

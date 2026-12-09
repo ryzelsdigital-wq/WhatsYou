@@ -406,6 +406,11 @@ export async function processIncomingWhatsAppMessage(
       history: Array<{ role: 'customer' | 'assistant'; content: string }>;
       /** Fixed owner alert text instead of an AI-written summary (no AI cost). */
       plainAlert?: string;
+      /** For the Assistant Debugging log. */
+      kind: 'LOW_CONFIDENCE' | 'AI_HANDOFF' | 'NO_ANSWER' | 'VOICE_NOTE' | 'MEDIA' | 'FLOW';
+      confidence?: number;
+      sourcesFound?: number;
+      topScore?: number | null;
     }) => {
       await prisma.$transaction(async (tx) => {
         await tx.conversation.update({
@@ -457,6 +462,41 @@ export async function processIncomingWhatsAppMessage(
       }
 
       const ownerJid = normalizeOwnerJid(settings.ownerAlertPhone);
+
+      // Record why this happened, for the Assistant Debugging tab
+      let alertNote: string | null = null;
+      if (ownerJid) {
+        const session = await Promise.resolve()
+          .then(() => prisma.whatsAppSession.findUnique({ where: { tenantId }, select: { phoneNumber: true } }))
+          .catch(() => null);
+        const businessDigits = session?.phoneNumber?.replace(/\D/g, '');
+        if (businessDigits && ownerJid.startsWith(`${businessDigits}@`)) {
+          alertNote = 'Your alert number is the same number the assistant uses, so WhatsApp puts alerts in your own chat without a notification.';
+        }
+      }
+      const handoffLog = await Promise.resolve()
+        .then(() => prisma.handoffLog.create({
+          data: {
+            tenantId,
+            conversationId: conversation.id,
+            leadId: lead.id,
+            phoneNumber: payload.phoneNumber.slice(0, 32),
+            contactName: (lead.name || payload.pushName || null)?.slice(0, 255) ?? null,
+            kind: params.kind,
+            reason: params.reason.slice(0, 1000),
+            question: params.customerPromptText ? params.customerPromptText.slice(0, 2000) : null,
+            confidence: params.confidence ?? null,
+            sourcesFound: params.sourcesFound ?? null,
+            topScore: params.topScore ?? null,
+            alertStatus: ownerJid ? 'QUEUED' : 'NO_NUMBER',
+            alertNote,
+          },
+        }))
+        .catch((err: unknown) => {
+          logger.warn({ tenantId, errMessage: err instanceof Error ? err.message : 'unknown' }, 'Could not record handoff log');
+          return null;
+        });
+
       if (ownerJid) {
         const alert = params.plainAlert
           ? { alertText: params.plainAlert, usageRecord: null }
@@ -487,9 +527,10 @@ export async function processIncomingWhatsAppMessage(
         await deps.outgoingQueue.add('wa-outbound', {
           tenantId,
           remoteJid: ownerJid,
-          text: alert.alertText,
+          text: alert.alertText.includes(params.reason) ? alert.alertText : `${alert.alertText}\n\nWhy: ${params.reason}`.slice(0, 1500),
           isOwnerSystemAlert: true,
           correlationId: `owner_alert_${conversation.id}_${Date.now()}`,
+          ...(handoffLog ? { handoffLogId: handoffLog.id } : {}),
         });
       }
 
@@ -544,6 +585,7 @@ export async function processIncomingWhatsAppMessage(
 
       if (outcome.handoff) {
         await triggerHandoff({
+          kind: 'FLOW',
           reason: 'Customer chose to talk to the team in an automation flow',
           customerPromptText: flowInput,
           bubblesToSend: outcome.handoff.text ? [outcome.handoff.text] : [],
@@ -566,6 +608,7 @@ export async function processIncomingWhatsAppMessage(
         const isVoice = payload.messageType === 'AUDIO';
         const who = lead.name ? `${lead.name} (${payload.phoneNumber})` : payload.phoneNumber;
         await triggerHandoff({
+          kind: isVoice ? 'VOICE_NOTE' : 'MEDIA',
           reason: isVoice ? 'Customer sent a voice note.' : 'Customer sent an image without caption.',
           customerPromptText: storedContent,
           bubblesToSend: [settings.fallbackMessage],
@@ -924,12 +967,21 @@ export async function processIncomingWhatsAppMessage(
         (ragOutput.confidence < settings.minConfidenceThreshold && precheckMessage(queryText)?.label !== 'GREETING');
 
       if (needsHandoff) {
+        const sourcesFound = ragOutput.sources?.length ?? 0;
+        const kind = ragOutput.usedFallback ? 'NO_ANSWER' : ragOutput.handoff ? 'AI_HANDOFF' : 'LOW_CONFIDENCE';
+        const why =
+          ragOutput.handoffReason ||
+          (sourcesFound === 0
+            ? `The assistant found nothing about this in your Knowledge, so it wasn't sure (${Math.round(ragOutput.confidence * 100)}% sure).`
+            : `The assistant wasn't sure of its answer (${Math.round(ragOutput.confidence * 100)}% sure; your limit is ${Math.round(settings.minConfidenceThreshold * 100)}%).`);
         await triggerHandoff({
-          reason:
-            ragOutput.handoffReason ||
-            `Low AI confidence (${Math.round(ragOutput.confidence * 100)}%).`,
+          kind,
+          reason: why,
           customerPromptText: queryText,
           history,
+          confidence: ragOutput.confidence,
+          sourcesFound,
+          topScore: ragOutput.topSimilarityScore,
         });
       } else {
         await publishInboxEvent(deps.redis, tenantId, conversation.id, 'message');

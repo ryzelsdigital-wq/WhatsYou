@@ -97,6 +97,8 @@ function createBaseDeps(overrides?: {
       update: vi.fn(async () => ({})),
     },
     flowNodeStat: { upsert: vi.fn(async () => ({})) },
+    handoffLog: { create: vi.fn(async (args: { data: Record<string, unknown> }) => ({ id: 'hl-1', ...args.data })) },
+    whatsAppSession: { findUnique: vi.fn(async () => ({ phoneNumber: '923000000000' })) },
     flowRun: {
       findFirst: vi.fn(async ({ where }: { where: { conversationId: string; status: { in: string[] } } }) =>
         [...flowRuns].reverse().find((r) => r.conversationId === where.conversationId && where.status.in.includes(r.status as string)) ?? null,
@@ -342,7 +344,14 @@ describe('Phase 4 Incoming AI Reply Pipeline', () => {
     expect(ctx.outgoingJobs[1]).toMatchObject({
       remoteJid: '923001112233@s.whatsapp.net',
       isOwnerSystemAlert: true,
+      handoffLogId: 'hl-1',
     });
+    // The reason is recorded for Assistant Debugging and included in the alert
+    const log = (ctx.prismaMock as unknown as { handoffLog: { create: ReturnType<typeof vi.fn> } }).handoffLog.create.mock.calls[0]![0] as {
+      data: Record<string, unknown>;
+    };
+    expect(log.data).toMatchObject({ kind: 'AI_HANDOFF', alertStatus: 'QUEUED' });
+    expect(String(ctx.outgoingJobs[1]!.text)).toContain(String(log.data.reason));
   });
 
   it('a greeting with a low self-rated confidence does not hand the chat to the team', async () => {

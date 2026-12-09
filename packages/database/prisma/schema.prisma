@@ -249,6 +249,7 @@ model Tenant {
   exportJobs             ExportJob[]
   flows                  Flow[]
   flowFolders            FlowFolder[]
+  handoffLogs            HandoffLog[]
   flowNodeStats          FlowNodeStat[]
   answerCache            AnswerCache[]
   flowRuns               FlowRun[]
@@ -993,4 +994,28 @@ model AnswerCache {
   createdAt  DateTime @default(now())
 
   @@index([tenantId, language, createdAt])
+}
+
+/// Why a chat was passed to the team, for the Assistant Debugging tab. Kept 30 days.
+model HandoffLog {
+  id             String   @id @default(cuid())
+  tenantId       String
+  tenant         Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  conversationId String   @db.VarChar(64)
+  leadId         String?  @db.VarChar(64)
+  phoneNumber    String   @db.VarChar(32)
+  contactName    String?  @db.VarChar(255)
+  /// LOW_CONFIDENCE | AI_HANDOFF | NO_ANSWER | VOICE_NOTE | MEDIA | FLOW | FLOW_TIMER | TEAM
+  kind           String   @db.VarChar(32)
+  reason         String   @db.MediumText // encrypted
+  question       String?  @db.MediumText // encrypted customer message that led to it
+  confidence     Float?
+  sourcesFound   Int?
+  topScore       Float?
+  /// NOT_NEEDED | NO_NUMBER | QUEUED | SENT | FAILED
+  alertStatus    String   @db.VarChar(16)
+  alertNote      String?  @db.VarChar(300)
+  createdAt      DateTime @default(now())
+
+  @@index([tenantId, createdAt])
 }

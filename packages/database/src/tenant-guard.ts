@@ -30,6 +30,7 @@ export const STRICT_TENANT_MODELS = new Set<string>([
   'AnswerCache',
   'FlowFolder',
   'FlowNodeStat',
+  'HandoffLog',
 ]);
 
 /**

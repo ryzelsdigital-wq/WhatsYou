@@ -103,6 +103,39 @@ export function createFlowTimersWorker(params: {
               metadata: { conversationId: target.conversationId, leadId: target.leadId },
             },
           });
+
+          // Owner alert and Assistant Debugging record, like every other handoff
+          const [settings, lead] = await Promise.all([
+            rawPrisma.tenantAiSettings.findUnique({ where: { tenantId: target.tenantId }, select: { ownerAlertPhone: true } }).catch(() => null),
+            rawPrisma.lead.findUnique({ where: { id: target.leadId }, select: { name: true, phoneNumber: true } }).catch(() => null),
+          ]);
+          const digits = settings?.ownerAlertPhone?.replace(/\D/g, '') ?? '';
+          const reason = 'An automation flow passed the chat to your team after a follow-up step.';
+          const log = await rawPrisma.handoffLog
+            .create({
+              data: {
+                tenantId: target.tenantId,
+                conversationId: target.conversationId,
+                leadId: target.leadId,
+                phoneNumber: (lead?.phoneNumber ?? '').slice(0, 32),
+                contactName: lead?.name?.slice(0, 255) ?? null,
+                kind: 'FLOW_TIMER',
+                reason,
+                alertStatus: digits.length >= 7 ? 'QUEUED' : 'NO_NUMBER',
+              },
+            })
+            .catch(() => null);
+          if (digits.length >= 7) {
+            const who = lead?.name ? `${lead.name} (${lead.phoneNumber})` : (lead?.phoneNumber ?? 'A customer');
+            await params.outgoingQueue.add('wa-outbound', {
+              tenantId: target.tenantId,
+              remoteJid: `${digits}@s.whatsapp.net`,
+              text: `🔔 ${who} needs your team.\nWhy: ${reason}\nPlease reply in your Ryzels Inbox.`,
+              isOwnerSystemAlert: true,
+              correlationId: `owner_alert_${target.conversationId}_${Date.now()}`,
+              ...(log ? { handoffLogId: log.id } : {}),
+            });
+          }
         }
         return { resumed: result.resumed };
       });

@@ -40,6 +40,8 @@ export const outgoingMessageJobSchema = z
         (jid) => !jid.endsWith('@g.us') && !jid.endsWith('@broadcast') && !jid.endsWith('@newsletter'),
         'Group, broadcast, and newsletter JIDs are blocked by anti-ban policy.',
       ),
+    /** Owner alert for a handoff: its delivery result is written to this HandoffLog. */
+    handoffLogId: z.string().max(64).optional(),
     // Caption when media is attached; may be empty only then
     text: z.string().trim().max(4096),
     media: z

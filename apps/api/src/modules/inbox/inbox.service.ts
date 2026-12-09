@@ -461,6 +461,25 @@ export class InboxService {
       },
     });
 
+    if (conv.mode === 'AI') {
+      // Shown in Assistant Debugging next to the automatic handoffs
+      const lead = await this.prisma.scoped.lead.findUnique({ where: { id: conv.leadId }, select: { name: true, phoneNumber: true } });
+      await this.prisma.scoped.handoffLog
+        .create({
+          data: {
+            tenantId,
+            conversationId: conv.id,
+            leadId: conv.leadId,
+            phoneNumber: (lead?.phoneNumber ?? '').slice(0, 32),
+            contactName: lead?.name?.slice(0, 255) ?? null,
+            kind: 'TEAM',
+            reason: `${actor.name || 'A team member'} took over the chat from the Inbox.`,
+            alertStatus: 'NOT_NEEDED',
+          },
+        })
+        .catch(() => {});
+    }
+
     await this.prisma.scoped.auditLog.create({
       data: {
         tenantId,

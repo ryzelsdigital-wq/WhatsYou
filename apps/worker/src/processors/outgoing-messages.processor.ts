@@ -171,6 +171,13 @@ export function createOutgoingMessagesWorker(
           throw new DelayedError();
         }
 
+        const markAlert = async (alertStatus: 'SENT') => {
+          if (!payload.handoffLogId) return;
+          await rawPrisma.handoffLog
+            .updateMany({ where: { id: payload.handoffLogId, tenantId: payload.tenantId }, data: { alertStatus } })
+            .catch(() => {});
+        };
+
         const localSock = sessionManager.getActiveSocket(payload.tenantId);
         if (localSock) {
           const sent = await sessionManager.sendTextMessage(
@@ -192,6 +199,7 @@ export function createOutgoingMessagesWorker(
               .catch(() => {});
             await publishInboxDelivery(payload.tenantId, payload.conversationId);
           }
+          await markAlert('SENT');
           logger.info(
             {
               tenantId: payload.tenantId,
@@ -220,6 +228,7 @@ export function createOutgoingMessagesWorker(
               .catch(() => {});
             await publishInboxDelivery(payload.tenantId, payload.conversationId);
           }
+          await markAlert('SENT');
           return { forwardedToWorker: ownerWorker };
         }
 
@@ -234,6 +243,17 @@ export function createOutgoingMessagesWorker(
 
   worker.on('failed', (job, err) => {
     const parsed = outgoingMessageJobSchema.safeParse(job?.data);
+    if (parsed.success && parsed.data.handoffLogId && !(err instanceof DelayedError)) {
+      const finalTry = err instanceof AntiBanViolationError || (job?.attemptsMade ?? 0) >= (job?.opts?.attempts ?? 1);
+      if (finalTry) {
+        void rawPrisma.handoffLog
+          .updateMany({
+            where: { id: parsed.data.handoffLogId, tenantId: parsed.data.tenantId },
+            data: { alertStatus: 'FAILED', alertNote: err.message.slice(0, 300) },
+          })
+          .catch(() => {});
+      }
+    }
     if (parsed.success && parsed.data.messageId) {
       const isFinalAttempt =
         err instanceof AntiBanViolationError ||

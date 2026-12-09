@@ -23,6 +23,7 @@ export const ENCRYPTED_STRING_FIELDS: Record<string, readonly string[]> = {
   AnswerCache: ['question', 'answer'],
   UnansweredQuestion: ['questionText'],
   Notification: ['body'],
+  HandoffLog: ['reason', 'question'],
 };
 
 /** JSON columns holding chat content (job payloads and results). */
