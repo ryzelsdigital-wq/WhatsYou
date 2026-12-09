@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { flowGraphSchema, saveFlowSchema, starterFlowGraph, type FlowGraph } from '@replymate/shared';
 import { callWebhook } from '../src/flows/webhook';
+import { isGeneralOpener } from '../src/rag/rag-pipeline.service';
 import {
   buildWebhookRequest,
   continueAfterWebhook,
@@ -412,4 +413,15 @@ describe('Keyword trigger matching', () => {
   ] as const)('"%s" %j -> %s', (msg, trig, expected) => {
     expect(matchesTrigger(msg, trig)).toBe(expected);
   });
+});
+
+describe('isGeneralOpener', () => {
+  it.each(['hi', 'Hello!', 'salam', 'AOA', 'assalam o alaikum', 'good morning', 'how are you?', 'kya haal hai'])(
+    'treats "%s" as a general opener',
+    (text) => expect(isGeneralOpener(text)).toBe(true),
+  );
+  it.each(['thanks', 'ok', 'bye', 'price of weathershield?', 'hi, what is the price of 4 litre?', 'tell me about diamond paints'])(
+    'does not treat "%s" as a general opener',
+    (text) => expect(isGeneralOpener(text)).toBe(false),
+  );
 });

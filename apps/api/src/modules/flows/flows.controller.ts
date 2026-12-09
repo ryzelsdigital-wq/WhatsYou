@@ -51,7 +51,7 @@ export class FlowsController {
       folderId: folderId || undefined,
       trash: trash === 'true',
       state: state === 'live' || state === 'off' ? state : undefined,
-      trigger: trigger === 'NEW_CUSTOMER' || trigger === 'KEYWORD' || trigger === 'NONE' ? trigger : undefined,
+      trigger: trigger === 'NEW_CUSTOMER' || trigger === 'KEYWORD' || trigger === 'GENERAL' || trigger === 'NONE' ? trigger : undefined,
     });
   }
 

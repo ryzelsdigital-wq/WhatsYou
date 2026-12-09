@@ -540,6 +540,24 @@ describe('Phase 4 Incoming AI Reply Pipeline', () => {
       expect(res.status).toBe('FLOW_REPLIED');
     });
 
+    it('a general message like "hi" runs the default flow for existing customers', async () => {
+      const general = [{ id: 't1', type: 'GENERAL', keywords: '', match: 'exact' }];
+      const ctx = createBaseDeps({ flows: [flow({ trigger: null, keywords: null, triggers: general })] });
+      (ctx.prismaMock.message as { count: ReturnType<typeof vi.fn> }).count.mockResolvedValue(5);
+      const res = await processIncomingWhatsAppMessage(ctx.deps, msg('salam', 1));
+      expect(res.status).toBe('FLOW_REPLIED');
+      expect(ctx.ragService.generateGroundedReply).not.toHaveBeenCalled();
+    });
+
+    it('a specific question skips the default flow and the AI answers', async () => {
+      const general = [{ id: 't1', type: 'GENERAL', keywords: '', match: 'exact' }];
+      const ctx = createBaseDeps({ flows: [flow({ trigger: null, keywords: null, triggers: general })] });
+      (ctx.prismaMock.message as { count: ReturnType<typeof vi.fn> }).count.mockResolvedValue(5);
+      const res = await processIncomingWhatsAppMessage(ctx.deps, msg('weathershield 4 litre ka price?', 1));
+      expect(res.status).toBe('AI_REPLIED');
+      expect(ctx.ragService.generateGroundedReply).toHaveBeenCalledTimes(1);
+    });
+
     it('a keyword wakes an automatically handed-off chat and starts the flow', async () => {
       const ctx = createBaseDeps({ flows: [flow({ trigger: 'KEYWORD' })], conversationMode: 'HUMAN' });
       (ctx.prismaMock.message as { count: ReturnType<typeof vi.fn> }).count.mockResolvedValue(0);

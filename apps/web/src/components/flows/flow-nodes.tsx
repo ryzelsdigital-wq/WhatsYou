@@ -82,6 +82,7 @@ const OPERATOR_LABELS: Record<string, string> = {
 
 function triggerLabel(t: FlowTriggerDef): string {
   if (t.type === 'NEW_CUSTOMER') return 'New customer’s first message';
+  if (t.type === 'GENERAL') return 'General message, like “hi” or “salam”';
   const words = t.keywords.split(',').map((k) => k.trim()).filter(Boolean);
   const how = t.match === 'exact' ? 'is' : t.match === 'starts' ? 'starts with' : 'contains';
   return words.length ? `Message ${how} ${words.slice(0, 3).map((w) => `“${w}”`).join(', ')}${words.length > 3 ? '…' : ''}` : 'Keyword not set';

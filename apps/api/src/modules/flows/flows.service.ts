@@ -78,7 +78,7 @@ export interface ListFlowsQuery {
   folderId?: string;
   trash?: boolean;
   state?: 'live' | 'off';
-  trigger?: 'NEW_CUSTOMER' | 'KEYWORD' | 'NONE';
+  trigger?: 'NEW_CUSTOMER' | 'KEYWORD' | 'GENERAL' | 'NONE';
 }
 
 function readDraft(raw: unknown): Draft | null {
@@ -174,14 +174,17 @@ export class FlowsService {
     if (found !== ids.length) throw new BadRequestException('A “Start another flow” step points to a flow that no longer exists.');
   }
 
-  /** Only one live flow can greet new customers, so they get one welcome. */
+  /** Only one live flow can greet new customers, and only one can answer general messages. */
   private async ensureSingleWelcome(triggers: FlowTriggerDef[], enabled: boolean, exceptId: string): Promise<void> {
-    if (!enabled || !triggers.some((t) => t.type === 'NEW_CUSTOMER')) return;
+    const unique = (['NEW_CUSTOMER', 'GENERAL'] as const).filter((type) => triggers.some((t) => t.type === type));
+    if (!enabled || unique.length === 0) return;
     const others = await this.prisma.scoped.flow.findMany({
       where: { enabled: true, deletedAt: null, id: { not: exceptId } },
       select: { id: true, trigger: true, keywords: true, triggers: true },
     });
-    const clash = others.filter((o) => resolveFlowTriggers(o).some((t) => t.type === 'NEW_CUSTOMER')).map((o) => o.id);
+    const clash = others
+      .filter((o) => resolveFlowTriggers(o).some((t) => (unique as readonly string[]).includes(t.type)))
+      .map((o) => o.id);
     if (clash.length) await this.prisma.scoped.flow.updateMany({ where: { id: { in: clash } }, data: { enabled: false } });
   }
 

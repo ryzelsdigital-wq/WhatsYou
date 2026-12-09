@@ -74,6 +74,19 @@ const GREETING_PATTERNS = [
   /^(thanks|thank\s+you|thx|ty|shukriya|jazakallah|ok|okay|alright|cool|great|bye|goodbye|allah\s+hafiz)[!.,?\s]*$/i,
 ];
 
+/** The first five patterns are hellos and openers; the last one is thanks and goodbyes. */
+const OPENER_PATTERNS = GREETING_PATTERNS.slice(0, 5);
+
+/**
+ * True for a general opener with no specific question, like "hi", "salam" or "how are you".
+ * Thanks and goodbyes are not openers. Used by the "general message" flow trigger.
+ */
+export function isGeneralOpener(query: string): boolean {
+  const normalized = query.trim().replace(/\s+/g, ' ');
+  if (!normalized || normalized.length > 64) return false;
+  return OPENER_PATTERNS.some((pattern) => pattern.test(normalized));
+}
+
 /**
  * Matches pure greetings, small-talk openers, or polite closings so they are answered warmly
  * instead of locking the conversation into HUMAN handoff mode.

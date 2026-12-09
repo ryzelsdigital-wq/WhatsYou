@@ -448,7 +448,7 @@ function Editor({ initialFlow, allFlows }: { initialFlow: FlowDto; allFlows: Flo
   return (
     <FlowNamesContext.Provider value={flowNames}>
       <FlowStatsContext.Provider value={statsValue}>
-        <div className="flex h-[calc(100dvh-9.5rem)] min-h-[36rem] flex-col lg:h-[calc(100dvh-4.5rem)]">
+        <div className="flex h-[calc(100dvh-8.5rem)] min-h-[36rem] flex-col lg:h-[calc(100dvh-1.5rem)]">
           <header className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2">
             <Link
               href="/dashboard/flows"

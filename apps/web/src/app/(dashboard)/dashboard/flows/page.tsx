@@ -10,6 +10,7 @@ import {
   Folder,
   FolderInput,
   FolderPlus,
+  Hand,
   Loader2,
   MessageSquareText,
   MoreHorizontal,
@@ -206,6 +207,7 @@ export default function FlowsPage() {
             <Select aria-label="Trigger" className="w-auto" value={trigger} onChange={(e) => setTrigger(e.target.value)}>
               <option value="">Any trigger</option>
               <option value="NEW_CUSTOMER">New customer</option>
+              <option value="GENERAL">General message</option>
               <option value="KEYWORD">Keyword</option>
               <option value="NONE">Started by other flows</option>
             </Select>
@@ -394,7 +396,13 @@ function FlowCard({
         ) : (
           f.triggers.slice(0, 4).map((t) => (
             <li key={t.id} className="flex min-w-0 items-center gap-2 text-[0.8125rem] text-muted-foreground">
-              {t.type === 'NEW_CUSTOMER' ? <UserPlus className="h-3.5 w-3.5 shrink-0" /> : <MessageSquareText className="h-3.5 w-3.5 shrink-0" />}
+              {t.type === 'NEW_CUSTOMER' ? (
+                <UserPlus className="h-3.5 w-3.5 shrink-0" />
+              ) : t.type === 'GENERAL' ? (
+                <Hand className="h-3.5 w-3.5 shrink-0" />
+              ) : (
+                <MessageSquareText className="h-3.5 w-3.5 shrink-0" />
+              )}
               <span className="truncate">{triggerText(t)}</span>
             </li>
           ))

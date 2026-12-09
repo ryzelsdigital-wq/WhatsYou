@@ -5,6 +5,7 @@ import {
   continueAfterWebhook,
   continueFlow,
   createRedactedLogger,
+  isGeneralOpener,
   matchesTrigger,
   startFlow,
   type FlowContext,
@@ -453,6 +454,13 @@ export async function handleInboundForFlows(
     const welcome = flows.find((f) => resolveFlowTriggers(f).some((t) => t.type === 'NEW_CUSTOMER'));
     const graph = welcome ? parseGraph(welcome.graph) : null;
     if (welcome && graph) return begin(deps, target, welcome, graph);
+  }
+
+  // 4. A general opener ("hi", "salam") runs the default flow; real questions go to the AI
+  if (isGeneralOpener(text)) {
+    const general = flows.find((f) => resolveFlowTriggers(f).some((t) => t.type === 'GENERAL'));
+    const graph = general ? parseGraph(general.graph) : null;
+    if (general && graph) return begin(deps, target, general, graph);
   }
 
   return { handled: false };

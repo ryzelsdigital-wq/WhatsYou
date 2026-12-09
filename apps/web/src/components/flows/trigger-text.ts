@@ -9,6 +9,7 @@ const MATCH_TEXT: Record<FlowTriggerDef['match'], string> = {
 /** Plain description of a trigger, e.g. Message is “menu”, “start”. */
 export function triggerText(t: FlowTriggerDef): string {
   if (t.type === 'NEW_CUSTOMER') return 'New customer’s first message';
+  if (t.type === 'GENERAL') return 'General message, like “hi” or “salam”';
   const words = t.keywords
     .split(',')
     .map((k) => k.trim())

@@ -65,7 +65,7 @@ const VIEWS: Array<{ value: InboxView; label: string; icon: React.ComponentType<
 function useWide(): boolean {
   const [wide, setWide] = useState(false);
   useEffect(() => {
-    const mq = window.matchMedia('(min-width: 1280px)');
+    const mq = window.matchMedia('(min-width: 1440px)');
     const update = () => setWide(mq.matches);
     update();
     mq.addEventListener('change', update);
@@ -310,10 +310,8 @@ export default function InboxPage() {
   ) : null;
 
   return (
-    <div className="flex h-[calc(100dvh-9.5rem)] min-h-[34rem] flex-col lg:h-[calc(100dvh-4.5rem)]">
-      <header className="mb-4 flex flex-wrap items-end justify-between gap-3">
-        <h1 className="large-title">Inbox</h1>
-      </header>
+    <div className="flex h-[calc(100dvh-8.5rem)] min-h-[30rem] flex-col lg:h-[calc(100dvh-1.5rem)]">
+      <h1 className="sr-only">Inbox</h1>
 
       {error && (
         <Notice tone="error" className="mb-3">
@@ -325,7 +323,7 @@ export default function InboxPage() {
         {/* Chat list */}
         <aside
           className={cn(
-            'flex w-full min-w-0 flex-col border-r border-[hsl(var(--hairline))] md:w-[21rem] md:shrink-0',
+            'flex w-full min-w-0 flex-col border-r border-[hsl(var(--hairline))] md:w-[19rem] md:shrink-0 2xl:w-[21rem]',
             mobileThread && 'hidden md:flex',
           )}
         >
@@ -728,7 +726,8 @@ export default function InboxPage() {
                   <textarea
                     rows={1}
                     aria-label="Message"
-                    placeholder={conv.mode === 'AI' ? 'Write a reply (the assistant pauses)' : 'Write a reply'}
+                    placeholder="Write a reply"
+                    title={conv.mode === 'AI' ? 'Sending a reply pauses the assistant for this chat' : undefined}
                     className="max-h-32 min-h-[2.25rem] flex-1 resize-none bg-transparent py-2 text-[0.9375rem] leading-[1.35] outline-none placeholder:text-muted-foreground/75"
                     value={replyText}
                     onChange={(e) => setReplyText(e.target.value)}
@@ -748,7 +747,7 @@ export default function InboxPage() {
           )}
         </section>
 
-        {showPanel && <aside className="hidden w-[19rem] shrink-0 border-l border-[hsl(var(--hairline))] xl:block">{panel}</aside>}
+        {showPanel && <aside className="hidden w-[19rem] shrink-0 border-l border-[hsl(var(--hairline))] min-[1440px]:block">{panel}</aside>}
       </div>
 
       {drawer && conv && !wide && (

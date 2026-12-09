@@ -43,15 +43,11 @@ function TriggersEditor({ triggers, onChange }: { triggers: FlowTriggerDef[]; on
       {triggers.map((t, i) => (
         <div key={t.id} className="space-y-2.5 rounded-2xl bg-fill/8 p-3">
           <div className="flex items-center gap-2">
-            <Segmented
-              aria-label="Trigger type"
-              value={t.type}
-              onChange={(v) => update(i, { type: v })}
-              options={[
-                { value: 'KEYWORD', label: 'Keyword' },
-                { value: 'NEW_CUSTOMER', label: 'New customer' },
-              ]}
-            />
+            <Select aria-label="Trigger type" value={t.type} onChange={(e) => update(i, { type: e.target.value as FlowTriggerDef['type'] })}>
+              <option value="KEYWORD">Keyword</option>
+              <option value="GENERAL">General message</option>
+              <option value="NEW_CUSTOMER">New customer</option>
+            </Select>
             <Button variant="ghost" size="icon" className="ml-auto" aria-label="Remove trigger" onClick={() => onChange(triggers.filter((_, j) => j !== i))}>
               <X className="h-4 w-4" />
             </Button>
@@ -71,6 +67,11 @@ function TriggersEditor({ triggers, onChange }: { triggers: FlowTriggerDef[]; on
                 onChange={(e) => update(i, { keywords: e.target.value })}
               />
             </>
+          ) : t.type === 'GENERAL' ? (
+            <p className="text-[0.75rem] leading-snug text-muted-foreground">
+              Runs when someone just says hi, hello, salam or how are you. Real questions still go to your assistant. Only one live flow
+              can use this.
+            </p>
           ) : (
             <p className="text-[0.75rem] leading-snug text-muted-foreground">
               Runs on someone’s first message. Only one live flow can use this.

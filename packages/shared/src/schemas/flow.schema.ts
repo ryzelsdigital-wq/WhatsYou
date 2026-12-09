@@ -210,7 +210,8 @@ export const flowGraphSchema = z
   });
 export type FlowGraph = z.infer<typeof flowGraphSchema>;
 
-export const FLOW_TRIGGERS = ['NEW_CUSTOMER', 'KEYWORD'] as const;
+/** GENERAL: a general opener like "hi" or "salam" that no other flow handled; specific questions go to the AI. */
+export const FLOW_TRIGGERS = ['NEW_CUSTOMER', 'KEYWORD', 'GENERAL'] as const;
 export type FlowTrigger = (typeof FLOW_TRIGGERS)[number];
 export const KEYWORD_MATCHES = ['exact', 'contains', 'starts'] as const;
 export type KeywordMatch = (typeof KEYWORD_MATCHES)[number];
