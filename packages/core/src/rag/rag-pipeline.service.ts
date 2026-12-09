@@ -28,6 +28,44 @@ const structuredReplySchema = z.object({
   confidence: z.number().min(0).max(1),
 });
 
+/** WhatsApp bolds with *one* star and has no headings, so convert common Markdown. */
+export function toWhatsAppFormatting(text: string): string {
+  return text
+    .replace(/\*\*(.+?)\*\*/g, '*$1*')
+    .replace(/__(.+?)__/g, '_$1_')
+    .replace(/^#{1,6}\s+/gm, '')
+    .trim();
+}
+
+/**
+ * Reads the model's JSON reply without failing on small format slips
+ * (a single string instead of a list, four messages, "0.9" as text, a missing confidence).
+ * Throws only when there is no usable reply at all.
+ */
+export function parseStructuredReply(raw: unknown): z.infer<typeof structuredReplySchema> {
+  const obj = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const rawMessages = obj.messages ?? obj.message ?? obj.reply ?? obj.text;
+  const list = (Array.isArray(rawMessages) ? rawMessages : [rawMessages])
+    .filter((m): m is string => typeof m === 'string')
+    .map((m) => m.trim())
+    .filter(Boolean);
+  const handoffRaw = obj.handoff;
+  const handoff = handoffRaw === true || handoffRaw === 'true';
+  if (list.length === 0 && !handoff) throw new Error('No reply messages');
+  // Keep the first two as they are and join the rest, so nothing is lost
+  const messages = list.length > 3 ? [...list.slice(0, 2), list.slice(2).join('\n')] : list;
+  const rawConfidence = typeof obj.confidence === 'string' ? Number.parseFloat(obj.confidence) : obj.confidence;
+  let confidence = typeof rawConfidence === 'number' && Number.isFinite(rawConfidence) ? rawConfidence : handoff ? 0.3 : 0.8;
+  if (confidence > 1 && confidence <= 100) confidence = confidence / 100;
+  confidence = Math.min(1, Math.max(0, confidence));
+  return structuredReplySchema.parse({
+    messages: messages.length ? messages.map(toWhatsAppFormatting) : ['…'],
+    handoff,
+    handoff_reason: typeof obj.handoff_reason === 'string' ? obj.handoff_reason : '',
+    confidence,
+  });
+}
+
 export interface RunRagReplyParams {
   tenantId: string;
   query: string;
@@ -456,7 +494,7 @@ export class RagPipelineService {
         model: settings.chatModel,
         temperature: settings.temperature,
         jsonMode: true,
-        maxTokens: 500,
+        maxTokens: 800,
         messages: [
           { role: 'system', content: systemPrompt },
           { role: 'system', content: platformRules },
@@ -486,7 +524,11 @@ export class RagPipelineService {
       let usedFallback = false;
       try {
         const jsonRaw = extractJsonFromText(completion.text);
-        parsedReply = structuredReplySchema.parse(JSON.parse(jsonRaw));
+        parsedReply = parseStructuredReply(JSON.parse(jsonRaw));
+        // A handoff with no wording of its own gets the owner's fallback message
+        if (parsedReply.handoff && parsedReply.messages.length === 1 && parsedReply.messages[0] === '…') {
+          parsedReply.messages = [settings.fallbackMessage];
+        }
       } catch {
         usedFallback = true;
         parsedReply = {

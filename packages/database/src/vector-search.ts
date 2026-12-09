@@ -1,5 +1,5 @@
-import { Prisma, PrismaClient } from '@prisma/client';
-import { requireTenantId } from './tenant-context';
+import { Prisma, PrismaClient } from "@prisma/client";
+import { requireTenantId } from "./tenant-context";
 
 export interface HybridSearchParams {
   queryText: string;
@@ -25,7 +25,8 @@ const CANDIDATES_PER_SOURCE = 25;
 export function encodeEmbedding(vector: number[]): Uint8Array<ArrayBuffer> {
   const out = new Uint8Array(new ArrayBuffer(vector.length * 4));
   const view = new DataView(out.buffer);
-  for (let i = 0; i < vector.length; i++) view.setFloat32(i * 4, vector[i] ?? 0, true);
+  for (let i = 0; i < vector.length; i++)
+    view.setFloat32(i * 4, vector[i] ?? 0, true);
   return out;
 }
 
@@ -54,8 +55,13 @@ interface TenantVectorIndex {
 // Per-tenant in-memory cache of normalized embeddings, invalidated when chunks change
 const vectorCache = new Map<string, TenantVectorIndex>();
 
-async function loadTenantVectors(rawPrisma: PrismaClient, tenantId: string): Promise<TenantVectorIndex> {
-  const stats = await rawPrisma.$queryRaw<Array<{ cnt: bigint | number; latest: Date | null }>>`
+async function loadTenantVectors(
+  rawPrisma: PrismaClient,
+  tenantId: string,
+): Promise<TenantVectorIndex> {
+  const stats = await rawPrisma.$queryRaw<
+    Array<{ cnt: bigint | number; latest: Date | null }>
+  >`
     SELECT COUNT(*) AS cnt, MAX(dc.createdAt) AS latest
     FROM DocumentChunk dc
     INNER JOIN Document d ON d.id = dc.documentId AND d.tenantId = ${tenantId}
@@ -65,7 +71,9 @@ async function loadTenantVectors(rawPrisma: PrismaClient, tenantId: string): Pro
   const cached = vectorCache.get(tenantId);
   if (cached && cached.version === version) return cached;
 
-  const rows = await rawPrisma.$queryRaw<Array<{ id: string; embedding: Uint8Array }>>`
+  const rows = await rawPrisma.$queryRaw<
+    Array<{ id: string; embedding: Uint8Array }>
+  >`
     SELECT dc.id, dc.embedding
     FROM DocumentChunk dc
     INNER JOIN Document d ON d.id = dc.documentId AND d.tenantId = ${tenantId}
@@ -84,7 +92,7 @@ async function loadTenantVectors(rawPrisma: PrismaClient, tenantId: string): Pro
 function buildFullTextQuery(queryText: string): string | null {
   const tokens = queryText.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu);
   if (!tokens || tokens.length === 0) return null;
-  return Array.from(new Set(tokens)).slice(0, 12).join(' ');
+  return Array.from(new Set(tokens)).slice(0, 12).join(" ");
 }
 
 /**
@@ -114,13 +122,17 @@ export async function searchTenantKnowledgeChunks(
     scored.push({ id: index.ids[i]!, score: dot });
   }
   scored.sort((a, b) => b.score - a.score);
-  const candidateIds = new Set(scored.slice(0, CANDIDATES_PER_SOURCE).map((s) => s.id));
+  const candidateIds = new Set(
+    scored.slice(0, CANDIDATES_PER_SOURCE).map((s) => s.id),
+  );
 
   // 2) Full-text candidates (scores normalized to 0..1 against the best match)
   const textScores = new Map<string, number>();
   const ftQuery = buildFullTextQuery(params.queryText);
   if (ftQuery) {
-    const ftRows = await rawPrisma.$queryRaw<Array<{ id: string; score: number }>>`
+    const ftRows = await rawPrisma.$queryRaw<
+      Array<{ id: string; score: number }>
+    >`
       SELECT dc.id, MATCH(dc.content) AGAINST (${ftQuery} IN NATURAL LANGUAGE MODE) AS score
       FROM DocumentChunk dc
       INNER JOIN Document d ON d.id = dc.documentId AND d.tenantId = ${tenantId}
@@ -144,7 +156,12 @@ export async function searchTenantKnowledgeChunks(
     .map((id) => {
       const vectorScore = vectorScores.get(id) ?? 0;
       const textScore = textScores.get(id) ?? 0;
-      return { id, vectorScore, textScore, combinedScore: vectorScore * 0.75 + Math.min(textScore, 1) * 0.25 };
+      return {
+        id,
+        vectorScore,
+        textScore,
+        combinedScore: vectorScore * 0.75 + Math.min(textScore, 1) * 0.25,
+      };
     })
     .filter(
       (r) =>
@@ -152,12 +169,19 @@ export async function searchTenantKnowledgeChunks(
         (r.vectorScore >= minSimilarity * 0.65 && r.textScore >= 0.03),
     )
     .sort((a, b) => b.combinedScore - a.combinedScore)
-    .slice(0, limit);
+    // Fetch extra so duplicate chunks (the same file uploaded twice) can be dropped below
+    .slice(0, limit * 2);
 
   if (ranked.length === 0) return [];
 
   const details = await rawPrisma.$queryRaw<
-    Array<{ chunkId: string; documentId: string; sourceName: string; content: string; metadata: unknown }>
+    Array<{
+      chunkId: string;
+      documentId: string;
+      sourceName: string;
+      content: string;
+      metadata: unknown;
+    }>
   >`
     SELECT dc.id AS chunkId, dc.documentId AS documentId, d.title AS sourceName, dc.content, dc.metadata
     FROM DocumentChunk dc
@@ -165,23 +189,36 @@ export async function searchTenantKnowledgeChunks(
     WHERE dc.tenantId = ${tenantId} AND dc.id IN (${Prisma.join(ranked.map((r) => r.id))})
   `;
   const byId = new Map(details.map((d) => [d.chunkId, d]));
+  const seen = new Set<string>();
 
-  return ranked.flatMap((r) => {
-    const d = byId.get(r.id);
-    if (!d) return [];
-    const metadata =
-      typeof d.metadata === 'string' ? (JSON.parse(d.metadata) as Record<string, unknown>) : (d.metadata as Record<string, unknown> | null);
-    return [
-      {
-        chunkId: d.chunkId,
-        documentId: d.documentId,
-        sourceName: d.sourceName,
-        content: d.content,
-        metadata,
-        vectorScore: r.vectorScore,
-        textScore: r.textScore,
-        combinedScore: r.combinedScore,
-      },
-    ];
-  });
+  return ranked
+    .flatMap((r) => {
+      const d = byId.get(r.id);
+      if (!d) return [];
+      // The same text from two copies of a document wastes a slot the model could use
+      const key = d.content
+        .replace(/\s+/g, " ")
+        .trim()
+        .toLowerCase()
+        .slice(0, 400);
+      if (seen.has(key)) return [];
+      seen.add(key);
+      const metadata =
+        typeof d.metadata === "string"
+          ? (JSON.parse(d.metadata) as Record<string, unknown>)
+          : (d.metadata as Record<string, unknown> | null);
+      return [
+        {
+          chunkId: d.chunkId,
+          documentId: d.documentId,
+          sourceName: d.sourceName,
+          content: d.content,
+          metadata,
+          vectorScore: r.vectorScore,
+          textScore: r.textScore,
+          combinedScore: r.combinedScore,
+        },
+      ];
+    })
+    .slice(0, limit);
 }
