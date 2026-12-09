@@ -73,6 +73,11 @@ export default function ContactsPage() {
   const [openId, setOpenId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [importing, setImporting] = useState(false);
+  // Opened from the Inbox with ?search=<phone>
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search).get('search');
+    if (q) setFilters((f) => ({ ...f, search: q }));
+  }, []);
   const [bulkTag, setBulkTag] = useState<'addTag' | 'removeTag' | null>(null);
   const [tagEdit, setTagEdit] = useState<string | null>(null);
 

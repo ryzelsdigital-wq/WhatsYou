@@ -1,58 +1,121 @@
 'use client';
 
-import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
+  ContactTagsDto,
   ConversationDetailDto,
   ConversationSummaryDto,
+  InboxAgentDto,
+  InboxCountsDto,
   InboxRealtimeEvent,
+  InboxView,
 } from '@replymate/shared';
 import {
   AlertCircle,
+  ArrowDownUp,
   ArrowUp,
+  Bot,
   Check,
   CheckCheck,
+  CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   Clock3,
+  FileText,
   Hand,
   ImageIcon,
+  Inbox as InboxIcon,
   Loader2,
+  Mail,
   MessagesSquare,
   Mic,
-  RefreshCw,
+  MoonStar,
+  MoreHorizontal,
+  PanelRight,
+  RotateCcw,
   Search,
   Sparkles,
-  Trash2, FileText } from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
+  Tag,
+  Trash2,
+  User,
+  UserX,
+  X,
+} from 'lucide-react';
+import { ContactPanel } from '@/components/inbox/contact-panel';
+import { Avatar } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Avatar } from '@/components/ui/avatar';
+import { Menu } from '@/components/ui/menu';
 import { Notice } from '@/components/ui/notice';
-import { Segmented } from '@/components/ui/segmented';
 import { cn } from '@/lib/utils';
 import { ApiError, apiFetch } from '@/lib/api-client';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000/api/v1';
 
-const SCORE_BADGE: Record<
-  ConversationSummaryDto['leadScore'],
-  { label: string; variant: 'destructive' | 'warning' | 'secondary' }
-> = {
-  HOT: { label: 'Hot', variant: 'destructive' },
-  WARM: { label: 'Warm', variant: 'warning' },
-  COLD: { label: 'Cold', variant: 'secondary' },
-};
+const VIEWS: Array<{ value: InboxView; label: string; icon: React.ComponentType<{ className?: string }>; count: keyof InboxCountsDto | null }> = [
+  { value: 'all', label: 'All chats', icon: InboxIcon, count: 'all' },
+  { value: 'needs_you', label: 'Needs you', icon: Hand, count: 'needsYou' },
+  { value: 'unread', label: 'Unread', icon: Mail, count: 'unread' },
+  { value: 'mine', label: 'Assigned to me', icon: User, count: 'mine' },
+  { value: 'unassigned', label: 'Unassigned', icon: UserX, count: 'unassigned' },
+  { value: 'ai', label: 'Assistant replying', icon: Bot, count: null },
+  { value: 'closed', label: 'Closed', icon: CheckCircle2, count: 'closed' },
+];
+
+function useWide(): boolean {
+  const [wide, setWide] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 1280px)');
+    const update = () => setWide(mq.matches);
+    update();
+    mq.addEventListener('change', update);
+    return () => mq.removeEventListener('change', update);
+  }, []);
+  return wide;
+}
 
 export default function InboxPage() {
   const [conversations, setConversations] = useState<ConversationSummaryDto[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [mobileThread, setMobileThread] = useState(false);
   // Opened from Contacts with ?c=<conversationId>
   useEffect(() => {
     const c = new URLSearchParams(window.location.search).get('c');
-    if (c) setSelectedId(c);
+    if (c) {
+      setSelectedId(c);
+      setMobileThread(true);
+    }
   }, []);
   const [detail, setDetail] = useState<ConversationDetailDto | null>(null);
-  const [modeFilter, setModeFilter] = useState<'ALL' | 'HUMAN' | 'AI'>('ALL');
+  const [view, setView] = useState<InboxView>('all');
+  const [tagFilter, setTagFilter] = useState<string | null>(null);
+  const [sort, setSort] = useState<'newest' | 'oldest'>('newest');
   const [search, setSearch] = useState('');
+  const [debounced, setDebounced] = useState('');
+  const [counts, setCounts] = useState<InboxCountsDto | null>(null);
+  const [agents, setAgents] = useState<InboxAgentDto[]>([]);
+  const [allTags, setAllTags] = useState<string[]>([]);
+  const [viewMenu, setViewMenu] = useState(false);
+  const viewMenuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!viewMenu) return;
+    const onDown = (e: MouseEvent) => {
+      if (viewMenuRef.current && !viewMenuRef.current.contains(e.target as Node)) setViewMenu(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setViewMenu(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [viewMenu]);
+
+  const wide = useWide();
+  const [panelOpen, setPanelOpen] = useState(true);
+  const [drawer, setDrawer] = useState(false);
 
   const [loadingList, setLoadingList] = useState(true);
   const [loadingDetail, setLoadingDetail] = useState(false);
@@ -60,53 +123,73 @@ export default function InboxPage() {
   const [sending, setSending] = useState(false);
   const [toggling, setToggling] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [mobileThread, setMobileThread] = useState(false);
   const threadRef = useRef<HTMLDivElement>(null);
+  const lastThreadKey = useRef<string>('');
 
-  // Keep the newest message in view
+  // Keep the newest message in view when the chat changes or a message arrives
   useEffect(() => {
     const el = threadRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    const key = detail ? `${detail.conversation.id}:${detail.messages.length}` : '';
+    if (el && key !== lastThreadKey.current) el.scrollTop = el.scrollHeight;
+    lastThreadKey.current = key;
   }, [detail]);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    const t = setTimeout(() => setDebounced(search.trim()), 250);
+    return () => clearTimeout(t);
+  }, [search]);
+
   const loadConversations = useCallback(async () => {
     try {
-      const qs = new URLSearchParams();
-      if (modeFilter !== 'ALL') qs.set('mode', modeFilter);
-      if (search.trim()) qs.set('search', search.trim());
-      const list = await apiFetch<ConversationSummaryDto[]>(
-        `/inbox/conversations?${qs.toString()}`,
-      );
+      const qs = new URLSearchParams({ view, sort });
+      if (tagFilter) qs.set('tag', tagFilter);
+      if (debounced) qs.set('search', debounced);
+      const list = await apiFetch<ConversationSummaryDto[]>(`/inbox/conversations?${qs.toString()}`);
       setConversations(list);
       setSelectedId((prev) => {
-        if (prev && list.some((c) => c.id === prev)) return prev;
-        return list[0]?.id ?? null;
+        if (prev) return prev;
+        return window.matchMedia('(min-width: 768px)').matches ? (list[0]?.id ?? null) : null;
       });
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to load inbox conversations.');
+      setError(err instanceof ApiError ? err.message : 'Could not load your chats.');
     } finally {
       setLoadingList(false);
     }
-  }, [modeFilter, search]);
+  }, [view, sort, tagFilter, debounced]);
 
-  const loadDetail = useCallback(async (conversationId: string) => {
-    setLoadingDetail(true);
+  const loadSide = useCallback(() => {
+    apiFetch<InboxCountsDto>('/inbox/counts').then(setCounts).catch(() => {});
+    apiFetch<ContactTagsDto>('/contacts/tags')
+      .then((t) => setAllTags(t.tags.map((x) => x.tag)))
+      .catch(() => {});
+  }, []);
+
+  const loadDetail = useCallback(async (conversationId: string, quiet = false) => {
+    if (!quiet) setLoadingDetail(true);
     try {
-      const data = await apiFetch<ConversationDetailDto>(
-        `/inbox/conversations/${conversationId}`,
-      );
+      const data = await apiFetch<ConversationDetailDto>(`/inbox/conversations/${conversationId}`);
       setDetail(data);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to load conversation thread.');
+      setError(err instanceof ApiError ? err.message : 'Could not load this chat.');
     } finally {
       setLoadingDetail(false);
     }
   }, []);
 
+  const refreshAll = useCallback(() => {
+    void loadConversations();
+    loadSide();
+    if (selectedId) void loadDetail(selectedId, true);
+  }, [loadConversations, loadSide, loadDetail, selectedId]);
+
   useEffect(() => {
     void loadConversations();
   }, [loadConversations]);
+  useEffect(() => {
+    loadSide();
+    apiFetch<InboxAgentDto[]>('/inbox/agents').then(setAgents).catch(() => {});
+  }, [loadSide]);
 
   useEffect(() => {
     if (!selectedId) {
@@ -116,27 +199,35 @@ export default function InboxPage() {
     void loadDetail(selectedId);
   }, [selectedId, loadDetail]);
 
-  // Real-time SSE updates from Worker + API Inbox events
+  // Real-time updates from the worker and API
   useEffect(() => {
     const source = new EventSource(`${API_BASE}/inbox/events`, { withCredentials: true });
     source.addEventListener('inbox', (ev) => {
       try {
         const parsed = JSON.parse((ev as MessageEvent<string>).data) as InboxRealtimeEvent;
-        if (parsed.type === 'deleted' && parsed.conversationId === selectedId) {
-          setSelectedId(null);
-        }
+        if (parsed.type === 'deleted' && parsed.conversationId === selectedId) setSelectedId(null);
         void loadConversations();
-        if (parsed.type !== 'deleted' && parsed.conversationId === selectedId) {
-          void loadDetail(parsed.conversationId);
-        }
+        loadSide();
+        if (parsed.type !== 'deleted' && parsed.conversationId === selectedId) void loadDetail(parsed.conversationId, true);
       } catch {
         // Ignore malformed keepalive/event payload
       }
     });
-    return () => {
-      source.close();
-    };
-  }, [selectedId, loadConversations, loadDetail]);
+    return () => source.close();
+  }, [selectedId, loadConversations, loadDetail, loadSide]);
+
+  const run = async (fn: () => Promise<unknown>, fallback: string) => {
+    setError(null);
+    setToggling(true);
+    try {
+      await fn();
+      refreshAll();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : fallback);
+    } finally {
+      setToggling(false);
+    }
+  };
 
   async function handleSendReply(e: FormEvent) {
     e.preventDefault();
@@ -149,97 +240,79 @@ export default function InboxPage() {
         body: JSON.stringify({ text: replyText.trim() }),
       });
       setReplyText('');
-      await Promise.all([loadConversations(), loadDetail(selectedId)]);
+      refreshAll();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to send reply.');
+      setError(err instanceof ApiError ? err.message : 'Could not send your reply.');
     } finally {
       setSending(false);
     }
   }
 
-  async function handleTakeOver() {
-    if (!selectedId) return;
-    setError(null);
-    setToggling(true);
-    try {
-      await apiFetch(`/inbox/conversations/${selectedId}/handoff`, {
-        method: 'POST',
-        body: JSON.stringify({ reason: 'Agent took over manually from Inbox' }),
-      });
-      await Promise.all([loadConversations(), loadDetail(selectedId)]);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to switch to human mode.');
-    } finally {
-      setToggling(false);
-    }
-  }
+  const takeOver = () =>
+    run(
+      () =>
+        apiFetch(`/inbox/conversations/${selectedId}/handoff`, {
+          method: 'POST',
+          body: JSON.stringify({ reason: 'Taken over from the Inbox' }),
+        }),
+      'Could not take over this chat.',
+    );
+  const resumeAi = () => run(() => apiFetch(`/inbox/conversations/${selectedId}/resume-ai`, { method: 'POST' }), 'Could not turn the assistant back on.');
+  const assign = (userId: string | null) =>
+    run(() => apiFetch(`/inbox/conversations/${selectedId}/assign`, { method: 'PATCH', body: JSON.stringify({ userId }) }), 'Could not assign this chat.');
+  const setClosed = (closed: boolean) =>
+    run(async () => {
+      await apiFetch(`/inbox/conversations/${selectedId}/closed`, { method: 'PATCH', body: JSON.stringify({ closed }) });
+      if (closed && view !== 'closed') {
+        setSelectedId(null);
+        setMobileThread(false);
+      }
+    }, closed ? 'Could not close this chat.' : 'Could not reopen this chat.');
 
   async function handleDeleteChat() {
     if (!selectedId || !detail) return;
     const who = detail.conversation.customerName || `+${detail.conversation.phoneNumber}`;
-    const ok = window.confirm(
-      `Delete the chat with ${who}? All messages in this chat will be permanently removed. The lead is kept.`,
-    );
-    if (!ok) return;
+    if (!window.confirm(`Delete the chat with ${who}? All messages in this chat are removed for good. The contact is kept.`)) return;
     setError(null);
     setDeleting(true);
     try {
       await apiFetch(`/inbox/conversations/${selectedId}`, { method: 'DELETE' });
       setDetail(null);
       setSelectedId(null);
-      await loadConversations();
+      setMobileThread(false);
+      refreshAll();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to delete the chat.');
+      setError(err instanceof ApiError ? err.message : 'Could not delete the chat.');
     } finally {
       setDeleting(false);
     }
   }
 
-  async function handleResumeAi() {
-    if (!selectedId) return;
-    setError(null);
-    setToggling(true);
-    try {
-      await apiFetch(`/inbox/conversations/${selectedId}/resume-ai`, { method: 'POST' });
-      await Promise.all([loadConversations(), loadDetail(selectedId)]);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to resume AI replies.');
-    } finally {
-      setToggling(false);
-    }
-  }
-
-  const filtered = conversations;
   const conv = detail?.conversation;
   const title = (c: { customerName: string | null; phoneNumber: string }) => c.customerName || `+${c.phoneNumber}`;
+  const currentView = VIEWS.find((v) => v.value === view)!;
+  const showPanel = !!conv && wide && panelOpen;
+  const agentName = useMemo(() => Object.fromEntries(agents.map((a) => [a.id, a.name])), [agents]);
+
+  const panel = conv ? (
+    <ContactPanel
+      conv={conv}
+      agents={agents}
+      allTags={allTags}
+      busy={toggling}
+      onClose={wide ? () => setPanelOpen(false) : () => setDrawer(false)}
+      onChanged={refreshAll}
+      onError={setError}
+      onTakeOver={() => void takeOver()}
+      onResumeAi={() => void resumeAi()}
+      onAssign={(id) => void assign(id)}
+    />
+  ) : null;
 
   return (
     <div className="flex h-[calc(100dvh-9.5rem)] min-h-[34rem] flex-col lg:h-[calc(100dvh-4.5rem)]">
-      <header className="mb-5 flex flex-wrap items-end justify-between gap-3">
+      <header className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <h1 className="large-title">Inbox</h1>
-        <div className="flex items-center gap-2">
-          <Segmented
-            aria-label="Filter chats"
-            value={modeFilter}
-            onChange={setModeFilter}
-            options={[
-              { value: 'ALL', label: 'All' },
-              { value: 'HUMAN', label: 'Needs you' },
-              { value: 'AI', label: 'AI' },
-            ]}
-          />
-          <Button
-            variant="outline"
-            size="icon"
-            aria-label="Refresh"
-            onClick={() => {
-              void loadConversations();
-              if (selectedId) void loadDetail(selectedId);
-            }}
-          >
-            <RefreshCw />
-          </Button>
-        </div>
       </header>
 
       {error && (
@@ -252,20 +325,113 @@ export default function InboxPage() {
         {/* Chat list */}
         <aside
           className={cn(
-            'flex w-full min-w-0 flex-col border-r border-[hsl(var(--hairline))] md:w-[22rem] md:shrink-0',
+            'flex w-full min-w-0 flex-col border-r border-[hsl(var(--hairline))] md:w-[21rem] md:shrink-0',
             mobileThread && 'hidden md:flex',
           )}
         >
-          <div className="p-3">
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                className="h-9 rounded-full pl-9"
-                placeholder="Search"
-                aria-label="Search chats by name or phone"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
+          <div className="space-y-2 p-3">
+            <div className="relative" ref={viewMenuRef}>
+              <button
+                type="button"
+                onClick={() => setViewMenu((v) => !v)}
+                aria-expanded={viewMenu}
+                className="flex w-full items-center gap-2 rounded-xl px-2 py-1.5 text-left transition-colors hover:bg-fill/10"
+              >
+                <currentView.icon className="h-4 w-4 text-muted-foreground" />
+                <span className="text-[1rem] font-semibold">{currentView.label}</span>
+                {currentView.count && counts && (
+                  <span className="text-[0.875rem] tabular-nums text-muted-foreground">{counts[currentView.count]}</span>
+                )}
+                {tagFilter && (
+                  <span className="inline-flex min-w-0 items-center gap-1 truncate rounded-full bg-primary/12 px-2 py-0.5 text-[0.75rem] font-medium text-primary">
+                    <Tag className="h-3 w-3 shrink-0" /> {tagFilter}
+                  </span>
+                )}
+                <ChevronDown className="ml-auto h-4 w-4 shrink-0 text-muted-foreground" />
+              </button>
+              {viewMenu && (
+                <>
+                  <div className="absolute left-0 right-0 top-full z-30 mt-1 bg-background ring-1 ring-[hsl(var(--hairline))] max-h-[26rem] overflow-y-auto rounded-2xl p-1.5 shadow-[0_16px_40px_-16px_hsl(var(--shadow-tint)/0.5)]">
+                    {VIEWS.map((v) => (
+                      <button
+                        key={v.value}
+                        type="button"
+                        onClick={() => {
+                          setView(v.value);
+                          setViewMenu(false);
+                          setSelectedId(null);
+                        }}
+                        className={cn(
+                          'flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[0.875rem] transition-colors hover:bg-fill/12',
+                          view === v.value && 'bg-primary/10 font-medium text-primary',
+                        )}
+                      >
+                        <v.icon className="h-4 w-4" />
+                        <span className="flex-1">{v.label}</span>
+                        {v.count && counts && (
+                          <span className={cn('tabular-nums', view === v.value ? '' : 'text-muted-foreground')}>{counts[v.count]}</span>
+                        )}
+                      </button>
+                    ))}
+                    {allTags.length > 0 && (
+                      <>
+                        <p className="px-2.5 pb-1 pt-3 text-[0.75rem] font-medium text-muted-foreground">Tags</p>
+                        {tagFilter && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTagFilter(null);
+                              setViewMenu(false);
+                            }}
+                            className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[0.875rem] hover:bg-fill/12"
+                          >
+                            <X className="h-4 w-4" /> Any tag
+                          </button>
+                        )}
+                        {allTags.map((t) => (
+                          <button
+                            key={t}
+                            type="button"
+                            onClick={() => {
+                              setTagFilter(t);
+                              setViewMenu(false);
+                              setSelectedId(null);
+                            }}
+                            className={cn(
+                              'flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[0.875rem] transition-colors hover:bg-fill/12',
+                              tagFilter === t && 'bg-primary/10 font-medium text-primary',
+                            )}
+                          >
+                            <Tag className="h-4 w-4" /> <span className="truncate">{t}</span>
+                          </button>
+                        ))}
+                      </>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5">
+              <div className="relative flex-1">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  className="h-9 rounded-full pl-9"
+                  placeholder="Search name, phone, tag"
+                  aria-label="Search chats"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+              </div>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-9 w-9 shrink-0"
+                aria-label={sort === 'newest' ? 'Showing newest first' : 'Showing oldest first'}
+                title={sort === 'newest' ? 'Newest first' : 'Oldest first'}
+                onClick={() => setSort((s) => (s === 'newest' ? 'oldest' : 'newest'))}
+              >
+                <ArrowDownUp className={cn('h-4 w-4', sort === 'oldest' && 'text-primary')} />
+              </Button>
             </div>
           </div>
 
@@ -274,7 +440,7 @@ export default function InboxPage() {
               <div className="space-y-2 p-2" aria-busy="true">
                 {[0, 1, 2, 3].map((i) => (
                   <div key={i} className="flex items-center gap-3 rounded-2xl p-2.5">
-                    <div className="h-12 w-12 animate-pulse rounded-full bg-fill/15" />
+                    <div className="h-11 w-11 animate-pulse rounded-full bg-fill/15" />
                     <div className="flex-1 space-y-2">
                       <div className="h-3 w-1/2 animate-pulse rounded bg-fill/15" />
                       <div className="h-3 w-3/4 animate-pulse rounded bg-fill/10" />
@@ -282,22 +448,27 @@ export default function InboxPage() {
                   </div>
                 ))}
               </div>
-            ) : filtered.length === 0 ? (
+            ) : conversations.length === 0 ? (
               <div className="flex flex-col items-center px-6 py-16 text-center">
                 <MessagesSquare className="h-9 w-9 text-muted-foreground/50" />
                 <p className="mt-3 text-[0.9375rem] font-medium">
-                  {modeFilter === 'HUMAN' ? 'Nothing needs you' : 'No chats yet'}
+                  {debounced || tagFilter ? 'No chats match' : view === 'needs_you' ? 'Nothing needs you' : view === 'closed' ? 'No closed chats' : 'No chats here'}
                 </p>
                 <p className="mt-1 text-[0.8125rem] text-muted-foreground">
-                  {modeFilter === 'HUMAN'
-                    ? 'Chats the assistant hands over to you will appear here.'
-                    : 'When customers message your WhatsApp number, their chats appear here.'}
+                  {debounced || tagFilter
+                    ? 'Try another search or tag.'
+                    : view === 'needs_you'
+                      ? 'Chats the assistant hands over to you appear here.'
+                      : view === 'all'
+                        ? 'When customers message your WhatsApp number, their chats appear here.'
+                        : 'Chats appear here when they match this view.'}
                 </p>
               </div>
             ) : (
               <ul className="space-y-0.5">
-                {filtered.map((c) => {
+                {conversations.map((c) => {
                   const active = c.id === selectedId;
+                  const unread = c.unreadCount > 0;
                   return (
                     <li key={c.id}>
                       <button
@@ -307,40 +478,57 @@ export default function InboxPage() {
                           setMobileThread(true);
                         }}
                         className={cn(
-                          'flex w-full items-center gap-3 rounded-2xl px-2.5 py-2.5 text-left transition-colors',
+                          'flex w-full items-start gap-3 rounded-2xl px-2.5 py-2.5 text-left transition-colors',
                           active ? 'bg-primary/12' : 'hover:bg-fill/8',
                         )}
                       >
-                        <div className="relative">
-                          <Avatar name={title(c)} size={48} />
-                          {c.mode === 'HUMAN' && (
+                        <div className="relative mt-0.5">
+                          <Avatar name={title(c)} size={44} />
+                          {(c.mode === 'HUMAN' || c.aiMutedUntil) && (
                             <span
-                              className="absolute -bottom-0.5 -right-0.5 flex h-[18px] w-[18px] items-center justify-center rounded-full bg-warning ring-2 ring-[hsl(var(--card))]"
-                              title="Needs you"
+                              className={cn(
+                                'absolute -bottom-0.5 -right-0.5 flex h-[18px] w-[18px] items-center justify-center rounded-full ring-2 ring-[hsl(var(--card))]',
+                                c.mode === 'HUMAN' ? 'bg-warning' : 'bg-[hsl(240_5%_55%)]',
+                              )}
+                              title={c.mode === 'HUMAN' ? 'Needs you' : 'Assistant paused'}
                             >
-                              <Hand className="h-2.5 w-2.5 text-white" />
+                              {c.mode === 'HUMAN' ? <Hand className="h-2.5 w-2.5 text-white" /> : <MoonStar className="h-2.5 w-2.5 text-white" />}
                             </span>
                           )}
                         </div>
                         <div className="min-w-0 flex-1">
                           <div className="flex items-baseline justify-between gap-2">
-                            <span className={cn('truncate text-[0.9375rem]', c.unreadCount > 0 ? 'font-semibold' : 'font-medium')}>
-                              {title(c)}
-                            </span>
-                            <span className={cn('shrink-0 text-[0.75rem] tabular-nums', c.unreadCount > 0 ? 'font-medium text-primary' : 'text-muted-foreground')}>
+                            <span className={cn('truncate text-[0.9375rem]', unread ? 'font-semibold' : 'font-medium')}>{title(c)}</span>
+                            <span className={cn('shrink-0 text-[0.75rem] tabular-nums', unread ? 'font-medium text-primary' : 'text-muted-foreground')}>
                               {c.lastMessageAt ? shortTime(c.lastMessageAt) : ''}
                             </span>
                           </div>
                           <div className="mt-0.5 flex items-center justify-between gap-2">
-                            <span className="truncate text-[0.8125rem] text-muted-foreground">
+                            <span className={cn('truncate text-[0.8125rem]', unread ? 'text-foreground/85' : 'text-muted-foreground')}>
                               {c.lastMessagePreview || `+${c.phoneNumber}`}
                             </span>
-                            {c.unreadCount > 0 && (
+                            {unread && (
                               <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-primary px-1.5 text-[0.6875rem] font-semibold text-white tabular-nums">
                                 {c.unreadCount}
                               </span>
                             )}
                           </div>
+                          {(c.tags.length > 0 || c.assignedAgentId) && (
+                            <div className="mt-1.5 flex min-w-0 items-center gap-1">
+                              {c.tags.slice(0, 2).map((t) => (
+                                <span key={t} className="max-w-[7rem] truncate rounded-full bg-fill/12 px-2 py-0.5 text-[0.6875rem] font-medium text-foreground/75">
+                                  {t}
+                                </span>
+                              ))}
+                              {c.tags.length > 2 && <span className="text-[0.6875rem] text-muted-foreground">+{c.tags.length - 2}</span>}
+                              {c.assignedAgentId && (
+                                <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-[0.6875rem] text-muted-foreground" title="Assigned to">
+                                  <User className="h-3 w-3" />
+                                  {(c.assignedAgentName ?? agentName[c.assignedAgentId] ?? '').split(' ')[0]}
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </div>
                       </button>
                     </li>
@@ -353,7 +541,7 @@ export default function InboxPage() {
 
         {/* Thread */}
         <section className={cn('flex min-w-0 flex-1 flex-col', !mobileThread && 'hidden md:flex')}>
-          {!conv ? (
+          {!conv || !detail ? (
             <div className="flex flex-1 flex-col items-center justify-center px-8 text-center">
               {loadingDetail ? (
                 <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
@@ -371,62 +559,85 @@ export default function InboxPage() {
             </div>
           ) : (
             <>
-              <div className="flex items-center gap-3 border-b border-[hsl(var(--hairline))] px-4 py-3">
+              <div className="flex items-center gap-2.5 border-b border-[hsl(var(--hairline))] px-3 py-2.5 sm:px-4">
                 <Button variant="ghost" size="icon" className="md:hidden" aria-label="Back to chats" onClick={() => setMobileThread(false)}>
                   <ChevronLeft />
                 </Button>
-                <Avatar name={title(conv)} size={40} />
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <p className="truncate text-[1rem] font-semibold leading-tight">{title(conv)}</p>
-                    <Badge variant={SCORE_BADGE[conv.leadScore].variant}>{SCORE_BADGE[conv.leadScore].label}</Badge>
+                <button
+                  type="button"
+                  className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl text-left"
+                  onClick={() => (wide ? setPanelOpen(true) : setDrawer(true))}
+                  title="Contact details"
+                >
+                  <Avatar name={title(conv)} size={38} />
+                  <div className="min-w-0">
+                    <p className="truncate text-[0.9375rem] font-semibold leading-tight">{title(conv)}</p>
+                    <p className="truncate text-[0.75rem] text-muted-foreground">
+                      {conv.assignedAgentName ? `Assigned to ${conv.assignedAgentName}` : 'Unassigned'}
+                      {conv.isClosed ? ' · Closed' : ''}
+                    </p>
                   </div>
-                  <p className="truncate text-[0.8125rem] text-muted-foreground">
-                    +{conv.phoneNumber}
-                    {conv.leadCity ? `, ${conv.leadCity}` : ''}
-                  </p>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  {conv.mode === 'AI' ? (
-                    <Button variant="outline" size="sm" disabled={toggling} onClick={() => void handleTakeOver()}>
-                      <Hand />
-                      Take over
+                </button>
+                <div className="flex items-center gap-1">
+                  {conv.mode === 'AI' && !conv.aiMutedUntil ? (
+                    <Button variant="outline" size="sm" disabled={toggling} onClick={() => void takeOver()}>
+                      <Hand /> <span className="hidden sm:inline">Take over</span>
                     </Button>
                   ) : (
-                    <Button size="sm" disabled={toggling} onClick={() => void handleResumeAi()}>
-                      <Sparkles />
-                      Let AI reply
+                    <Button size="sm" disabled={toggling} onClick={() => void resumeAi()}>
+                      <Sparkles /> <span className="hidden sm:inline">Let AI reply</span>
                     </Button>
                   )}
                   <Button
                     variant="ghost"
                     size="icon"
-                    aria-label="Delete chat"
-                    title="Delete chat"
-                    disabled={deleting}
-                    onClick={() => void handleDeleteChat()}
-                    className="text-destructive hover:bg-destructive/10"
+                    aria-label={conv.isClosed ? 'Reopen chat' : 'Close chat'}
+                    title={conv.isClosed ? 'Reopen chat' : 'Mark as done'}
+                    disabled={toggling}
+                    onClick={() => void setClosed(!conv.isClosed)}
                   >
-                    {deleting ? <Loader2 className="animate-spin" /> : <Trash2 />}
+                    {conv.isClosed ? <RotateCcw className="h-4 w-4" /> : <CheckCircle2 className="h-4 w-4" />}
                   </Button>
+                  <Button
+                    variant={showPanel ? 'secondary' : 'ghost'}
+                    size="icon"
+                    aria-label="Contact details"
+                    title="Contact details"
+                    onClick={() => (wide ? setPanelOpen((v) => !v) : setDrawer(true))}
+                  >
+                    <PanelRight className="h-4 w-4" />
+                  </Button>
+                  <Menu
+                    label="More"
+                    trigger={
+                      <span className="flex h-9 w-9 items-center justify-center">
+                        {deleting ? <Loader2 className="h-4 w-4 animate-spin" /> : <MoreHorizontal className="h-5 w-5" />}
+                      </span>
+                    }
+                    items={[{ label: 'Delete chat', icon: Trash2, destructive: true, onSelect: () => void handleDeleteChat() }]}
+                  />
                 </div>
               </div>
 
-              {(conv.mode === 'HUMAN' || conv.leadSummary) && (
-                <div className="space-y-2 px-4 pt-3">
-                  {conv.mode === 'HUMAN' && (
+              {(conv.mode === 'HUMAN' || conv.aiMutedUntil) && (
+                <div className="px-4 pt-3">
+                  {conv.mode === 'HUMAN' ? (
                     <div className="flex items-start gap-2 rounded-2xl bg-warning/12 px-3.5 py-2.5 text-[0.8125rem] text-[hsl(30_100%_32%)] dark:text-warning">
                       <Hand className="mt-[1px] h-4 w-4 shrink-0" />
                       <span>
-                        <span className="font-semibold">You're handling this chat.</span> The assistant won't reply until you let it.
-                        {conv.handoffReason ? ` Reason: ${conv.handoffReason}` : ''}
+                        <span className="font-semibold">You’re handling this chat.</span> The assistant won’t reply until you let it.
                       </span>
                     </div>
-                  )}
-                  {conv.leadSummary && (
-                    <div className="flex items-start gap-2 rounded-2xl bg-fill/8 px-3.5 py-2.5 text-[0.8125rem] text-muted-foreground">
-                      <Sparkles className="mt-[1px] h-4 w-4 shrink-0 text-primary" />
-                      <span>{conv.leadSummary}</span>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-2xl bg-fill/10 px-3.5 py-2.5 text-[0.8125rem]">
+                      <MoonStar className="h-4 w-4 shrink-0 text-muted-foreground" />
+                      <span className="min-w-0 flex-1">
+                        <span className="font-semibold">Assistant paused</span> after repeated off-topic messages. It starts again at{' '}
+                        {new Date(conv.aiMutedUntil!).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.
+                      </span>
+                      <Button size="sm" variant="outline" disabled={toggling} onClick={() => void resumeAi()}>
+                        Turn on now
+                      </Button>
                     </div>
                   )}
                 </div>
@@ -517,7 +728,7 @@ export default function InboxPage() {
                   <textarea
                     rows={1}
                     aria-label="Message"
-                    placeholder={conv.mode === 'AI' ? 'Write a reply. The assistant pauses for this chat.' : 'Write a reply'}
+                    placeholder={conv.mode === 'AI' ? 'Write a reply (the assistant pauses)' : 'Write a reply'}
                     className="max-h-32 min-h-[2.25rem] flex-1 resize-none bg-transparent py-2 text-[0.9375rem] leading-[1.35] outline-none placeholder:text-muted-foreground/75"
                     value={replyText}
                     onChange={(e) => setReplyText(e.target.value)}
@@ -528,13 +739,7 @@ export default function InboxPage() {
                       }
                     }}
                   />
-                  <Button
-                    type="submit"
-                    size="icon"
-                    aria-label="Send"
-                    className="h-9 w-9 shrink-0"
-                    disabled={sending || !replyText.trim()}
-                  >
+                  <Button type="submit" size="icon" aria-label="Send" className="h-9 w-9 shrink-0" disabled={sending || !replyText.trim()}>
                     {sending ? <Loader2 className="animate-spin" /> : <ArrowUp strokeWidth={2.5} />}
                   </Button>
                 </div>
@@ -542,7 +747,15 @@ export default function InboxPage() {
             </>
           )}
         </section>
+
+        {showPanel && <aside className="hidden w-[19rem] shrink-0 border-l border-[hsl(var(--hairline))] xl:block">{panel}</aside>}
       </div>
+
+      {drawer && conv && !wide && (
+        <div className="fixed inset-0 z-[100] flex justify-end bg-black/25 backdrop-blur-[2px]" onMouseDown={(e) => e.target === e.currentTarget && setDrawer(false)}>
+          <div className="h-full w-full max-w-sm bg-background shadow-2xl sm:m-3 sm:h-[calc(100%-1.5rem)] sm:overflow-hidden sm:rounded-[1.375rem]">{panel}</div>
+        </div>
+      )}
     </div>
   );
 }

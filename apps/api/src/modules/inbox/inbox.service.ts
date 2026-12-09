@@ -6,11 +6,14 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ObjectStorageService } from '@replymate/core';
-import { requireTenantId } from '@replymate/database';
+import { Prisma, requireTenantId } from '@replymate/database';
 import type {
+  AssignConversationInput,
   ConversationDetailDto,
   ConversationSummaryDto,
   HandoffToggleInput,
+  InboxAgentDto,
+  InboxCountsDto,
   InboxQueryInput,
   MessageItemDto,
   SendInboxReplyInput,
@@ -49,45 +52,66 @@ export class InboxService {
     return this.storageClient;
   }
 
-  async listConversations(query: InboxQueryInput): Promise<ConversationSummaryDto[]> {
-    const where: Record<string, unknown> = {
-      isArchived: false,
-      ...(query.mode ? { mode: query.mode } : {}),
-      ...(query.search
-        ? {
-            OR: [
-              { remoteJid: { contains: query.search } },
-              { lastMessagePreview: { contains: query.search } },
-              { lead: { name: { contains: query.search } } },
-              { lead: { phoneNumber: { contains: query.search } } },
-            ],
-          }
-        : {}),
-    };
+  private where(query: Pick<InboxQueryInput, 'view' | 'tag' | 'search' | 'mode'>, actorId: string): Prisma.ConversationWhereInput {
+    const and: Prisma.ConversationWhereInput[] = [];
+    switch (query.view) {
+      case 'closed':
+        and.push({ isArchived: true });
+        break;
+      case 'needs_you':
+        and.push({ isArchived: false, mode: 'HUMAN' });
+        break;
+      case 'ai':
+        and.push({ isArchived: false, mode: 'AI' });
+        break;
+      case 'mine':
+        and.push({ isArchived: false, assignedAgentId: actorId });
+        break;
+      case 'unassigned':
+        and.push({ isArchived: false, assignedAgentId: null });
+        break;
+      case 'unread':
+        and.push({ isArchived: false, unreadCount: { gt: 0 } });
+        break;
+      default:
+        and.push({ isArchived: false });
+    }
+    if (query.mode) and.push({ mode: query.mode });
+    if (query.tag) and.push({ lead: { tags: { array_contains: [query.tag] } } });
+    if (query.search) {
+      and.push({
+        OR: [
+          { remoteJid: { contains: query.search } },
+          { lead: { phoneNumber: { contains: query.search } } },
+          { lead: { contactName: { contains: query.search } } },
+        ],
+      });
+    }
+    return { AND: and };
+  }
 
-    const rows = await this.prisma.scoped.conversation.findMany({
-      where,
-      orderBy: [{ lastMessageAt: 'desc' }, { updatedAt: 'desc' }],
-      take: query.limit,
-      include: {
-        lead: {
-          select: {
-            id: true,
-            name: true,
-            phoneNumber: true,
-            status: true,
-            score: true,
-          },
-        },
-      },
-    });
-
-    return rows.map((c) => ({
+  private summary(c: {
+    id: string;
+    remoteJid: string;
+    mode: 'AI' | 'HUMAN';
+    handoffReason: string | null;
+    handedOffAt: Date | null;
+    unreadCount: number;
+    lastMessageAt: Date | null;
+    lastMessagePreview: string | null;
+    assignedAgentId: string | null;
+    aiMutedUntil: Date | null;
+    isArchived: boolean;
+    assignedAgent?: { name: string } | null;
+    lead: { id: string; name: string | null; contactName: string | null; phoneNumber: string; status: ConversationSummaryDto['leadStatus']; score: ConversationSummaryDto['leadScore']; tags: Prisma.JsonValue };
+  }): ConversationSummaryDto {
+    const tags = Array.isArray(c.lead.tags) ? c.lead.tags.filter((t): t is string => typeof t === 'string') : [];
+    return {
       id: c.id,
       leadId: c.lead.id,
       remoteJid: c.remoteJid,
       phoneNumber: c.lead.phoneNumber,
-      customerName: c.lead.name,
+      customerName: c.lead.name || c.lead.contactName,
       leadStatus: c.lead.status,
       leadScore: c.lead.score,
       mode: c.mode,
@@ -96,7 +120,114 @@ export class InboxService {
       unreadCount: c.unreadCount,
       lastMessageAt: c.lastMessageAt ? c.lastMessageAt.toISOString() : null,
       lastMessagePreview: c.lastMessagePreview,
-    }));
+      tags,
+      assignedAgentId: c.assignedAgentId,
+      assignedAgentName: c.assignedAgent?.name ?? null,
+      aiMutedUntil: c.aiMutedUntil && c.aiMutedUntil > new Date() ? c.aiMutedUntil.toISOString() : null,
+      isClosed: c.isArchived,
+    };
+  }
+
+  private static readonly LEAD_SELECT = {
+    id: true,
+    name: true,
+    contactName: true,
+    phoneNumber: true,
+    status: true,
+    score: true,
+    tags: true,
+  } as const;
+
+  async listConversations(query: InboxQueryInput, actorId: string): Promise<ConversationSummaryDto[]> {
+    // Names are stored encrypted, so name search runs on the fetched page
+    const nameSearch = query.search?.toLowerCase();
+    const base = this.where({ ...query, search: undefined }, actorId);
+    const rows = await this.prisma.scoped.conversation.findMany({
+      where: nameSearch ? base : this.where(query, actorId),
+      orderBy:
+        query.sort === 'oldest'
+          ? [{ lastMessageAt: 'asc' }, { updatedAt: 'asc' }]
+          : [{ lastMessageAt: 'desc' }, { updatedAt: 'desc' }],
+      take: nameSearch ? 500 : query.limit,
+      include: { lead: { select: InboxService.LEAD_SELECT }, assignedAgent: { select: { name: true } } },
+    });
+    let list = rows.map((c) => this.summary(c));
+    if (nameSearch) {
+      list = list
+        .filter(
+          (c) =>
+            c.phoneNumber.includes(nameSearch) ||
+            (c.customerName ?? '').toLowerCase().includes(nameSearch) ||
+            (c.lastMessagePreview ?? '').toLowerCase().includes(nameSearch) ||
+            c.tags.some((t) => t.toLowerCase().includes(nameSearch)),
+        )
+        .slice(0, query.limit);
+    }
+    return list;
+  }
+
+  async counts(actorId: string): Promise<InboxCountsDto> {
+    const c = (view: InboxQueryInput['view']) => this.prisma.scoped.conversation.count({ where: this.where({ view }, actorId) });
+    const [all, needsYou, mine, unassigned, unread, closed] = await Promise.all([
+      c('all'),
+      c('needs_you'),
+      c('mine'),
+      c('unassigned'),
+      c('unread'),
+      c('closed'),
+    ]);
+    return { all, needsYou, mine, unassigned, unread, closed };
+  }
+
+  async agents(): Promise<InboxAgentDto[]> {
+    const tenantId = requireTenantId();
+    const users = await this.prisma.scoped.user.findMany({
+      where: { tenantId, status: 'ACTIVE', role: { in: ['CLIENT_OWNER', 'CLIENT_AGENT'] } },
+      select: { id: true, name: true },
+      orderBy: { name: 'asc' },
+    });
+    return users;
+  }
+
+  async assign(actor: AuthenticatedUser, conversationId: string, input: AssignConversationInput): Promise<ConversationSummaryDto> {
+    const tenantId = requireTenantId();
+    const conv = await this.prisma.scoped.conversation.findUnique({ where: { id: conversationId } });
+    if (!conv) throw new NotFoundException('Conversation not found.');
+    if (input.userId) {
+      const user = await this.prisma.scoped.user.findFirst({ where: { id: input.userId, tenantId, status: 'ACTIVE' } });
+      if (!user) throw new BadRequestException('That team member was not found.');
+    }
+    const updated = await this.prisma.scoped.conversation.update({
+      where: { id: conv.id },
+      data: { assignedAgentId: input.userId },
+      include: { lead: { select: InboxService.LEAD_SELECT }, assignedAgent: { select: { name: true } } },
+    });
+    await this.prisma.scoped.auditLog.create({
+      data: {
+        tenantId,
+        actorUserId: actor.id,
+        actorRole: actor.role,
+        action: 'CONVERSATION_ASSIGN',
+        resourceType: 'Conversation',
+        resourceId: conv.id,
+      },
+    });
+    await this.events.publish({ type: 'updated', tenantId, conversationId: conv.id, timestamp: new Date().toISOString() });
+    return this.summary(updated);
+  }
+
+  /** Closed chats leave the main list and reopen by themselves when the customer writes again. */
+  async setClosed(conversationId: string, closed: boolean): Promise<ConversationSummaryDto> {
+    const tenantId = requireTenantId();
+    const conv = await this.prisma.scoped.conversation.findUnique({ where: { id: conversationId } });
+    if (!conv) throw new NotFoundException('Conversation not found.');
+    const updated = await this.prisma.scoped.conversation.update({
+      where: { id: conv.id },
+      data: { isArchived: closed, ...(closed ? { unreadCount: 0 } : {}) },
+      include: { lead: { select: InboxService.LEAD_SELECT }, assignedAgent: { select: { name: true } } },
+    });
+    await this.events.publish({ type: 'updated', tenantId, conversationId: conv.id, timestamp: new Date().toISOString() });
+    return this.summary(updated);
   }
 
   async getConversation(conversationId: string): Promise<ConversationDetailDto> {
@@ -105,19 +236,15 @@ export class InboxService {
       include: {
         lead: {
           select: {
-            id: true,
-            name: true,
-            phoneNumber: true,
-            status: true,
-            score: true,
+            ...InboxService.LEAD_SELECT,
             interest: true,
             city: true,
             summary: true,
+            budget: true,
+            notes: true,
           },
         },
-        assignedAgent: {
-          select: { name: true },
-        },
+        assignedAgent: { select: { name: true } },
       },
     });
 
@@ -146,23 +273,14 @@ export class InboxService {
 
     return {
       conversation: {
-        id: conv.id,
-        leadId: conv.lead.id,
-        remoteJid: conv.remoteJid,
-        phoneNumber: conv.lead.phoneNumber,
+        ...this.summary({ ...conv, unreadCount: 0 }),
         customerName: conv.lead.name,
-        leadStatus: conv.lead.status,
-        leadScore: conv.lead.score,
-        mode: conv.mode,
-        handoffReason: conv.handoffReason,
-        handedOffAt: conv.handedOffAt ? conv.handedOffAt.toISOString() : null,
-        unreadCount: 0,
-        lastMessageAt: conv.lastMessageAt ? conv.lastMessageAt.toISOString() : null,
-        lastMessagePreview: conv.lastMessagePreview,
         leadInterest: conv.lead.interest,
         leadCity: conv.lead.city,
         leadSummary: conv.lead.summary,
-        assignedAgentName: conv.assignedAgent?.name ?? null,
+        leadBudget: conv.lead.budget,
+        leadNotes: conv.lead.notes,
+        savedName: conv.lead.contactName,
       },
       messages: messages.map((m) => ({
         id: m.id,
@@ -382,6 +500,10 @@ export class InboxService {
         mode: 'AI',
         aiResumedAt: new Date(),
         handoffReason: null,
+        // Resuming also lifts a pause caused by off-topic messages
+        aiMutedUntil: null,
+        guardStrikes: 0,
+        guardStrikeAt: null,
       },
     });
 

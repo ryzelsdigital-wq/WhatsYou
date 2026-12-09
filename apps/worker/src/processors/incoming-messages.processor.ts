@@ -242,6 +242,8 @@ export async function processIncomingWhatsAppMessage(
           lastMessagePreview: storedContent.slice(0, 140),
         },
         update: {
+          // A new message reopens a closed chat
+          isArchived: false,
           unreadCount: { increment: 1 },
           lastMessageAt: messageDate,
           lastMessagePreview: storedContent.slice(0, 140),

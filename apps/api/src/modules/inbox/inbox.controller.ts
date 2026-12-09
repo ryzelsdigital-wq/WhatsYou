@@ -5,6 +5,7 @@ import {
   Get,
   Inject,
   Param,
+  Patch,
   Post,
   Query,
   Sse,
@@ -12,6 +13,10 @@ import {
 import { Observable } from 'rxjs';
 import { requireTenantId } from '@replymate/database';
 import {
+  assignConversationSchema,
+  AssignConversationInput,
+  closeConversationSchema,
+  CloseConversationInput,
   handoffToggleSchema,
   HandoffToggleInput,
   inboxQuerySchema,
@@ -35,9 +40,41 @@ export class InboxController {
   @Roles('CLIENT_OWNER', 'CLIENT_AGENT')
   @Get('conversations')
   listConversations(
+    @CurrentUser() actor: AuthenticatedUser,
     @Query(new ZodValidationPipe(inboxQuerySchema)) query: InboxQueryInput,
   ) {
-    return this.inboxService.listConversations(query);
+    return this.inboxService.listConversations(query, actor.id);
+  }
+
+  @Roles('CLIENT_OWNER', 'CLIENT_AGENT')
+  @Get('counts')
+  counts(@CurrentUser() actor: AuthenticatedUser) {
+    return this.inboxService.counts(actor.id);
+  }
+
+  @Roles('CLIENT_OWNER', 'CLIENT_AGENT')
+  @Get('agents')
+  agents() {
+    return this.inboxService.agents();
+  }
+
+  @Roles('CLIENT_OWNER', 'CLIENT_AGENT')
+  @Patch('conversations/:id/assign')
+  assign(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(assignConversationSchema)) body: AssignConversationInput,
+  ) {
+    return this.inboxService.assign(actor, id, body);
+  }
+
+  @Roles('CLIENT_OWNER', 'CLIENT_AGENT')
+  @Patch('conversations/:id/closed')
+  setClosed(
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(closeConversationSchema)) body: CloseConversationInput,
+  ) {
+    return this.inboxService.setClosed(id, body.closed);
   }
 
   @Roles('CLIENT_OWNER', 'CLIENT_AGENT')
