@@ -28,6 +28,7 @@ import type {
   ResendOtpInput,
   VerifyOtpInput,
 } from '@replymate/shared';
+import { workspaceCanReply } from '@replymate/shared';
 import { getApiEnv } from '../../config/env.schema';
 import { PrismaService } from '../../prisma/prisma.module';
 import { QueuesService } from '../../queues/queues.module';
@@ -631,6 +632,9 @@ export class AuthService {
         },
         limits: summary.limits,
         usage: summary.usage,
+        trialEndsAt: user.tenant.trialEndsAt?.toISOString() ?? null,
+        subscriptionStatus: user.tenant.subscriptionStatus,
+        canReply: workspaceCanReply(user.tenant),
       },
     };
   }

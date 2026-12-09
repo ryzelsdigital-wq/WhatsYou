@@ -7,12 +7,12 @@ export default function TeamRedirectPage() {
   const router = useRouter();
 
   useEffect(() => {
-    router.replace('/dashboard');
+    router.replace('/dashboard/settings#team');
   }, [router]);
 
   return (
     <div className="py-12 text-center text-sm text-muted-foreground">
-      Redirecting to your workspace...
+      Opening your team…
     </div>
   );
 }

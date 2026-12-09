@@ -1,6 +1,7 @@
 'use client';
 
-import { FormEvent, useState } from 'react';
+import { FormEvent, useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import type { AuthUserDto } from '@replymate/shared';
 import { Check, Copy, Loader2 } from 'lucide-react';
@@ -36,6 +37,20 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
+  const [signupOpen, setSignupOpen] = useState(false);
+
+  useEffect(() => {
+    // Coming from sign-up: fill in the email and say what happens next
+    const params = new URLSearchParams(window.location.search);
+    const fromSignup = params.get('email');
+    if (fromSignup) {
+      setEmail(fromSignup);
+      if (params.get('welcome') === '1') setInfo('Your workspace is ready. Sign in to finish setting up.');
+    }
+    apiFetch<{ enabled: boolean }>('/auth/signup', { skipAuthRefresh: true })
+      .then((c) => setSignupOpen(c.enabled))
+      .catch(() => setSignupOpen(false));
+  }, []);
 
   async function handleLogin(e: FormEvent) {
     e.preventDefault();
@@ -154,6 +169,14 @@ export default function LoginPage() {
                 {loading ? <Loader2 className="animate-spin" /> : null}
                 {loading ? 'Signing in' : 'Continue'}
               </Button>
+              {signupOpen && (
+                <p className="pt-1 text-center text-[0.875rem] text-muted-foreground">
+                  New to Ryzels?{' '}
+                  <Link href="/signup" className="font-medium text-primary hover:underline">
+                    Start a free trial
+                  </Link>
+                </p>
+              )}
             </form>
           ) : (
             <form onSubmit={handleVerifyOtp} className="space-y-5">

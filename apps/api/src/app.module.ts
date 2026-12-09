@@ -9,6 +9,9 @@ import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { ContactsModule } from './modules/contacts/contacts.module';
 import { AssistantDebugModule } from './modules/assistant-debug/assistant-debug.module';
+import { AccountModule } from './modules/account/account.module';
+import { BillingModule } from './modules/billing/billing.module';
+import { McpModule } from './modules/mcp/mcp.module';
 import { FlowsModule } from './modules/flows/flows.module';
 import { HealthModule } from './modules/health/health.module';
 import { InboxModule } from './modules/inbox/inbox.module';
@@ -40,6 +43,9 @@ import { QueuesModule } from './queues/queues.module';
     FlowsModule,
     ContactsModule,
     AssistantDebugModule,
+    AccountModule,
+    BillingModule,
+    McpModule,
     TeamModule,
   ],
   providers: [

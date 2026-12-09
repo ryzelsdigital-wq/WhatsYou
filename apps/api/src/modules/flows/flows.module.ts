@@ -5,5 +5,6 @@ import { FlowsService } from './flows.service';
 @Module({
   controllers: [FlowsController],
   providers: [FlowsService],
+  exports: [FlowsService],
 })
 export class FlowsModule {}

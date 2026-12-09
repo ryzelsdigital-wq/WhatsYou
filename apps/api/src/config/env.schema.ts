@@ -30,6 +30,17 @@ const apiEnvSchema = z.object({
   OPENAI_API_KEY: z.string().optional(),
   GEMINI_API_KEY: z.string().optional(),
   ANTHROPIC_API_KEY: z.string().optional(),
+  // Paddle billing (optional: billing shows plans and usage without it)
+  PADDLE_ENVIRONMENT: z.enum(['sandbox', 'production']).default('sandbox'),
+  PADDLE_API_KEY: z.string().optional(),
+  PADDLE_CLIENT_TOKEN: z.string().optional(),
+  PADDLE_WEBHOOK_SECRET: z.string().optional(),
+  // Self-signup with a free trial
+  ALLOW_SELF_SIGNUP: z
+    .string()
+    .optional()
+    .transform((v) => v !== 'false'),
+  TRIAL_DAYS: z.coerce.number().int().min(0).max(90).default(14),
   DEV_STATIC_OTP: z
     .string()
     .optional()

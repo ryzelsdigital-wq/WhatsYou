@@ -23,13 +23,13 @@ import { TeamService } from './team.service';
 export class TeamController {
   constructor(@Inject(TeamService) private readonly teamService: TeamService) {}
 
-  @Roles('SUPER_ADMIN')
+  @Roles('SUPER_ADMIN', 'CLIENT_OWNER')
   @Get('members')
   listMembers() {
     return this.teamService.listMembers();
   }
 
-  @Roles('SUPER_ADMIN')
+  @Roles('SUPER_ADMIN', 'CLIENT_OWNER')
   @Post('invite')
   inviteMember(
     @CurrentUser() actor: AuthenticatedUser,
@@ -38,13 +38,13 @@ export class TeamController {
     return this.teamService.inviteMember(actor, body);
   }
 
-  @Roles('SUPER_ADMIN')
+  @Roles('SUPER_ADMIN', 'CLIENT_OWNER')
   @Post('members/:id/resend-invite')
   resendInvite(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string) {
     return this.teamService.resendInvite(actor, id);
   }
 
-  @Roles('SUPER_ADMIN')
+  @Roles('SUPER_ADMIN', 'CLIENT_OWNER')
   @Patch('members/:id/status')
   updateStatus(
     @CurrentUser() actor: AuthenticatedUser,
@@ -54,7 +54,7 @@ export class TeamController {
     return this.teamService.updateMemberStatus(actor, id, body);
   }
 
-  @Roles('SUPER_ADMIN')
+  @Roles('SUPER_ADMIN', 'CLIENT_OWNER')
   @Delete('members/:id')
   removeMember(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string) {
     return this.teamService.removeMember(actor, id);

@@ -17,6 +17,8 @@ export async function startApi(port?: number): Promise<void> {
   const env = getApiEnv();
   const app = await NestFactory.create(AppModule, {
     logger: ['error', 'warn'],
+    // Raw request bodies are kept for checking payment webhook signatures
+    rawBody: true,
   });
 
   app.setGlobalPrefix('api/v1');

@@ -9,6 +9,7 @@ import { KnowledgeBaseService } from './knowledge-base.service';
   imports: [UsageModule],
   controllers: [KnowledgeBaseController, AssistantTrainingController],
   providers: [KnowledgeBaseService, AssistantTrainingService],
+  exports: [KnowledgeBaseService, AssistantTrainingService],
 })
 export class KnowledgeBaseModule {}
 

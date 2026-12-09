@@ -33,6 +33,8 @@ export const STRICT_TENANT_MODELS = new Set<string>([
   'HandoffLog',
   'AssistantFaq',
   'AssistantImprovement',
+  'ApiToken',
+  'BillingTransaction',
 ]);
 
 /**

@@ -191,6 +191,13 @@ model Plan {
   allowByok             Boolean  @default(true)
   allowGoogleSheets     Boolean  @default(true)
   isActive              Boolean  @default(true)
+  /// Yearly price shown on the billing page (0 = no yearly option)
+  priceYearlyCents      Int      @default(0)
+  /// Paddle price IDs (pri_...) used for checkout
+  paddlePriceIdMonthly  String?  @db.VarChar(64)
+  paddlePriceIdYearly   String?  @db.VarChar(64)
+  /// New self-signup workspaces start on this plan
+  isSignupDefault       Boolean  @default(false)
   createdAt             DateTime @default(now())
   updatedAt             DateTime @updatedAt
 
@@ -221,6 +228,16 @@ model Tenant {
   trialEndsAt        DateTime?
   currentPeriodStart DateTime?
   currentPeriodEnd   DateTime?
+
+  // Paddle subscription (empty for workspaces the agency manages by hand)
+  paddleCustomerId     String?  @db.VarChar(64)
+  paddleSubscriptionId String?  @db.VarChar(64)
+  /// active | trialing | past_due | paused | canceled
+  subscriptionStatus   String?  @db.VarChar(20)
+  billingInterval      String?  @db.VarChar(10)
+  cancelAtPeriodEnd    Boolean  @default(false)
+  /// How the workspace was created: SIGNUP or ADMIN
+  signupSource         String   @default("ADMIN") @db.VarChar(10)
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
 
@@ -252,6 +269,8 @@ model Tenant {
   handoffLogs            HandoffLog[]
   assistantFaqs          AssistantFaq[]
   assistantImprovements  AssistantImprovement[]
+  apiTokens              ApiToken[]
+  billingTransactions    BillingTransaction[]
   flowNodeStats          FlowNodeStat[]
   answerCache            AnswerCache[]
   flowRuns               FlowRun[]
@@ -315,6 +334,7 @@ model User {
   assignedConversations  Conversation[] @relation("ConversationAssignedAgent")
   handedOffConversations Conversation[] @relation("ConversationHandedOffBy")
   sentMessages           Message[]
+  apiTokens              ApiToken[]
   leadActivities         LeadActivity[]
   exportJobs             ExportJob[]
 
@@ -1049,4 +1069,50 @@ model AssistantImprovement {
   updatedAt DateTime @updatedAt
 
   @@index([tenantId, createdAt])
+}
+
+/// Personal access token for the MCP server (Claude Desktop / Claude Code). Only the hash is stored.
+model ApiToken {
+  id         String    @id @default(cuid())
+  tenantId   String
+  tenant     Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name       String    @db.VarChar(80)
+  tokenHash  String    @unique @db.VarChar(64)
+  /// First characters, shown so people can tell tokens apart
+  prefix     String    @db.VarChar(16)
+  /// read | write | chats
+  scopes     Json
+  lastUsedAt DateTime?
+  expiresAt  DateTime?
+  revokedAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([tenantId])
+  @@index([userId])
+}
+
+/// A Paddle payment, from webhooks, for the billing history.
+model BillingTransaction {
+  id                  String   @id @default(cuid())
+  tenantId            String
+  tenant              Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  paddleTransactionId String   @unique @db.VarChar(64)
+  status              String   @db.VarChar(20)
+  amountCents         Int
+  currency            String   @db.VarChar(3)
+  invoiceNumber       String?  @db.VarChar(64)
+  description         String?  @db.VarChar(200)
+  billedAt            DateTime
+  createdAt           DateTime @default(now())
+
+  @@index([tenantId, billedAt])
+}
+
+/// Paddle webhook events already processed, so retries are not applied twice.
+model BillingWebhookEvent {
+  id        String   @id @db.VarChar(64)
+  type      String   @db.VarChar(64)
+  createdAt DateTime @default(now())
 }

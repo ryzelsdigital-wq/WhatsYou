@@ -8,6 +8,8 @@ import {
   LoginInput,
   resendOtpSchema,
   ResendOtpInput,
+  signupSchema,
+  type SignupInput,
   verifyOtpSchema,
   VerifyOtpInput,
 } from '@replymate/shared';
@@ -18,10 +20,28 @@ import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { getApiEnv } from '../../config/env.schema';
 import { AuthRateLimitGuard } from './auth-rate-limit.guard';
 import { AuthService } from './auth.service';
+import { SignupService } from './signup.service';
 
 @Controller('auth')
 export class AuthController {
-  constructor(@Inject(AuthService) private readonly authService: AuthService) {}
+  constructor(
+    @Inject(AuthService) private readonly authService: AuthService,
+    @Inject(SignupService) private readonly signupService: SignupService,
+  ) {}
+
+  @Public()
+  @Get('signup')
+  signupConfig() {
+    return this.signupService.config();
+  }
+
+  @Public()
+  @UseGuards(AuthRateLimitGuard)
+  @Post('signup')
+  @HttpCode(HttpStatus.OK)
+  signup(@Body(new ZodValidationPipe(signupSchema)) body: SignupInput, @Req() req: Request) {
+    return this.signupService.signup(body, { ipAddress: req.ip });
+  }
 
   @Public()
   @UseGuards(AuthRateLimitGuard)

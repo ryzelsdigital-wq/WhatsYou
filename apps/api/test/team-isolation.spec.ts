@@ -120,11 +120,12 @@ describe('Phase 6 TeamService Quota & Protection', () => {
     });
   });
 
-  it('restricts TeamController invitation endpoints to SUPER_ADMIN only', () => {
+  it('lets workspace owners (not agents) manage their own team', () => {
     const proto = TeamController.prototype;
     for (const method of ['listMembers', 'inviteMember', 'resendInvite', 'updateStatus', 'removeMember']) {
       const roles = Reflect.getMetadata(ROLES_KEY, proto[method as keyof typeof proto]);
-      expect(roles).toEqual(['SUPER_ADMIN']);
+      expect(roles).toEqual(['SUPER_ADMIN', 'CLIENT_OWNER']);
+      expect(roles).not.toContain('CLIENT_AGENT');
     }
   });
 });

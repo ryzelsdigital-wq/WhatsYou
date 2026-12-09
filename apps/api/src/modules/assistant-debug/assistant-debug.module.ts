@@ -5,5 +5,6 @@ import { AssistantDebugService } from './assistant-debug.service';
 @Module({
   controllers: [AssistantDebugController],
   providers: [AssistantDebugService],
+  exports: [AssistantDebugService],
 })
 export class AssistantDebugModule {}

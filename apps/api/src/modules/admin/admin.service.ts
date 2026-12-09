@@ -59,9 +59,10 @@ export class AdminService {
       throw new NotFoundException('Plan not found.');
     }
 
-    const updated = await this.prisma.raw.plan.update({
-      where: { id: planId },
-      data: input,
+    const updated = await this.prisma.raw.$transaction(async (tx) => {
+      // Only one plan can be the sign-up plan
+      if (input.isSignupDefault) await tx.plan.updateMany({ where: { NOT: { id: planId } }, data: { isSignupDefault: false } });
+      return tx.plan.update({ where: { id: planId }, data: input });
     });
 
     await this.prisma.raw.auditLog.create({

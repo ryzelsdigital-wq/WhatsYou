@@ -31,6 +31,7 @@ import {
   OutgoingMessageJobPayload,
   QUEUE_NAMES,
   resolveFlowTriggers,
+  workspaceCanReply,
 } from '@replymate/shared';
 import type { WorkerEnv } from '../config/env.schema';
 import { handleInboundForFlows, type FlowTimerJobPayload, type InboundFlowOutcome } from '../flows/flow-runner';
@@ -347,6 +348,17 @@ export async function processIncomingWhatsAppMessage(
         status: conversation.mode === 'HUMAN' ? 'HUMAN_MODE_SKIPPED' : 'AUTOREPLY_DISABLED',
         conversationId: conversation.id,
       };
+    }
+
+    // 4b. Trial ended or subscription stopped: keep the chat in the Inbox, but the assistant and flows stay quiet
+    if (
+      !workspaceCanReply({
+        status: tenant.status,
+        trialEndsAt: tenant.trialEndsAt ?? null,
+        subscriptionStatus: tenant.subscriptionStatus ?? null,
+      })
+    ) {
+      return { status: 'PLAN_INACTIVE', conversationId: conversation.id };
     }
 
     // 5. Business hours away message (sent at most once per closed window)

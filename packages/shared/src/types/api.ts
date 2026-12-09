@@ -35,6 +35,11 @@ export interface AuthUserDto {
     };
     limits: EffectiveLimitsDto;
     usage: TenantUsageDto;
+    /** Set while the workspace is on a free trial. */
+    trialEndsAt?: string | null;
+    subscriptionStatus?: string | null;
+    /** False when the trial ended or the subscription stopped: the assistant stays quiet. */
+    canReply?: boolean;
   } | null;
 }
 
